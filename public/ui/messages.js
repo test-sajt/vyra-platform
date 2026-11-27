@@ -1,0 +1,360 @@
+import { state, t, e, ico, ib, button, actions, forms, person, accountName, avatar, field, form, empty, modal, close, toast, api, upload, go, dlg } from './common.js';
+import { media } from './social.js';
+let current = null, reply = null, rec = null, recorded = null, chosen = new Set(), query = '', typingTime = 0;
+const other = r => r.people.filter(p => p.id !== state.me.id);
+const title = r => r.title || other(r).map(p => p.account.name).join(', ');
+const roomCard = r => '<div class="person notice">' + avatar(r.avatar ? { avatar: r.avatar } : other(r)[0]?.account) + '<div class="grow">' + (r.title ? '<strong>' + e(r.title) + '</strong>' : accountName(other(r)[0]?.account)) + '<small>' + e(r.pending ? t('Message request', 'Zahtev za poruke') : r.last?.body || t('Conversation', 'Razgovor')) + '</small></div><a class="btn" href="#room/' + r.id + '">' + (Number(r.unread) ? '<span class="mark">' + r.unread + '</span>' : '') + ico('arrow') + '<span>' + t('Open', 'Otvori') + '</span></a></div>';
+export async function messages() {
+    const list = await api('rooms', {});
+    return '<div class="stack"><div class="sectionhead"><h2>' + t('Inbox', 'Prijemno sanduče') + '</h2>' + button('compose', ico('create') + t('New chat', 'Novi razgovor'), '', 'primary') + '</div>' + field('filter', t('Search conversations', 'Pretraži razgovore'), 'search', { required: false, attrs: 'id="filterRooms"' }) + '<div class="list" id="rooms">' + (list.length ? list.map(roomCard).join('') : empty('messages', t('No conversations yet', 'Još nema razgovora'), t('Start a conversation with someone who allows messages from you.', 'Pokreni razgovor sa osobom koja dozvoljava tvoje poruke.'))) + '</div></div>';
+}
+actions.compose = async () => {
+    chosen = new Set();
+    query = '';
+    await picker();
+};
+async function picker() {
+    const list = await api('people', { q: query });
+    modal(t('New conversation', 'Novi razgovor'), '<div class="stack">' + form('memberSearch', field('q', t('Search accounts', 'Pretraži naloge'), 'search', { value: query, required: false }), t('Search', 'Pretraži')) + '<div class="list">' + list.map(({ account: a }) => person(a, button('selectMember', chosen.has(a.id) ? ico('check') : ico('create'), 'data-id="' + a.id + '" aria-label="' + t('Select', 'Izaberi') + ' ' + e(a.username) + '"'))).join('') + '</div>' + form('newChat', (chosen.size > 1 ? field('title', t('Group name', 'Ime grupe')) : '') + '<p>' + t('Selected members', 'Izabrani članovi') + ' · ' + chosen.size + '</p>', t('Open conversation', 'Otvori razgovor')) + '</div>');
+}
+forms.memberSearch = async (b) => {
+    query = b.q;
+    await picker();
+};
+actions.selectMember = async (el) => {
+    chosen.has(el.dataset.id) ? chosen.delete(el.dataset.id) : chosen.add(el.dataset.id);
+    await picker();
+};
+forms.newChat = async (b) => {
+    const r = await api('openRoom', { members: [...chosen], title: b.title });
+    close();
+    await go('room/' + r.id);
+};
+const msg = m => {
+    const mine = m.sender === state.me.id;
+    return '<article class="bubble ' + (mine ? 'mine' : '') + '">' + accountName(m.account) + (m.reply ? '<small>↳ #' + m.reply + '</small>' : '') + '<p class="caption">' + e(m.body).replace(/(https?:\/\/[^\s<]+\/#item\/\d+)/g, (all) => all.startsWith(location.origin + '/#item/') ? '<a class="linkplain" href="' + all + '">' + t('Open shared post', 'Otvori deljenu objavu') + '</a>' : all) + '</p>' + (m.gif_url ? '<img loading="lazy" referrerpolicy="no-referrer" src="' + e(m.gif_url) + '" alt="GIF · GIPHY">' : '') + (m.media ? media({ id: m.media, mime: m.mime }, '') : '') + '<small>' + new Date(m.created).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (mine && Number(m.seen) ? ' · ' + t('Seen', 'Viđeno') : '') + ' ' + e((m.reactions || []).join(' ')) + '</small>' + ib('messageOptions', 'more', t('Message options', 'Opcije poruke'), 'data-id="' + m.id + '"') + '</article>';
+};
+export async function room(id) {
+    if (current?.room.id !== id) {
+        reply = null;
+        recorded = null;
+    }
+    current = await api('messages', { room: id });
+    const people = current.people.filter(p => p.id !== state.me.id);
+    const presence = await api('presence', { ids: people.map(p => p.id) });
+    const active = people.length === 1 ? presence[0] : null;
+    return '<div class="stack"><div class="sectionhead"><div class="grow">' + (current.room.title ? '<h2>' + e(current.room.title) + '</h2>' : person(people[0].account)) + (active ? '<small>' + (active.online ? t('Online', 'Na mreži') : t('Last active', 'Poslednja aktivnost') + ' ' + new Date(active.last_active).toLocaleString()) + '</small>' : '') + '</div>' + (people.length === 1 ? ib('callStart', 'phone', t('Private call', 'Privatan poziv')) : '') + ib('roomSettings', 'more', t('Conversation settings', 'Podešavanja razgovora')) + '</div>' + (current.room.pending ? '<div class="panel stack"><strong>' + t('Message request', 'Zahtev za poruke') + '</strong><div class="chips">' + button('roomRequest', t('Accept', 'Prihvati'), 'data-accept="true"') + button('roomRequest', t('Decline', 'Odbij'), 'data-accept="false"') + '</div></div>' : '') + '<div class="msgs" id="msgList">' + current.messages.map(msg).join('') + '</div><small id="typing" aria-live="polite"></small>' + form('send', '<div id="replying"></div>' + field('body', t('Message', 'Poruka'), 'textarea', { required: false, attrs: 'maxlength="4000" id="messageBody"' }) + '<div class="chips">' + button('attach', ico('photo') + t('Attach', 'Dodaj fajl')) + button('voice', t('Record voice', 'Snimi glas')) + (state.gifs ? button('gifDialog', 'GIF') : '') + '</div><input name="attachment" id="attach" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,audio/webm,audio/ogg" class="hidden"><small id="attachmentStatus"></small>', t('Send', 'Pošalji')) + '</div>';
+}
+async function update() {
+    if (state.page === 'messages') {
+        await state.render();
+        return;
+    }
+    if (state.page !== 'room')
+        return;
+    const id = state.arg;
+    const c = await api('messages', { room: id });
+    const el = document.querySelector('#msgList');
+    if (el && state.page === 'room' && state.arg === id) {
+        const near = el.scrollHeight - el.clientHeight - el.scrollTop < 100;
+        current = c;
+        el.innerHTML = c.messages.map(msg).join('');
+        if (near)
+            el.scrollTop = el.scrollHeight;
+    }
+}
+document.addEventListener('vyra-chat', () => update().catch(ex => toast(ex.message)));
+document.addEventListener('input', ev => {
+    if (ev.target.id === 'filterRooms') {
+        const q = ev.target.value.toLowerCase();
+        document.querySelectorAll('#rooms .notice').forEach(el => el.hidden = !el.textContent.toLowerCase().includes(q));
+    }
+    if (ev.target.id === 'messageBody' && Date.now() - typingTime > 1500) {
+        typingTime = Date.now();
+        api('typing', { room: state.arg }).catch(() => {
+        });
+    }
+});
+document.addEventListener('change', ev => {
+    if (ev.target.id === 'attach')
+        document.querySelector('#attachmentStatus').textContent = ev.target.files[0]?.name || '';
+});
+actions.attach = () => document.querySelector('#attach').click();
+actions.voice = async (el) => {
+    if (rec?.state === 'recording') {
+        rec.stop();
+        return;
+    }
+    if (!navigator.mediaDevices || !window.MediaRecorder)
+        throw Error(t('Microphone recording requires HTTPS and browser support.', 'Snimanje zahteva HTTPS i podržan pregledač.'));
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const parts = [];
+    rec = new MediaRecorder(stream);
+    rec.ondataavailable = ev => {
+        if (ev.data.size)
+            parts.push(ev.data);
+    };
+    rec.onstop = () => {
+        recorded = new Blob(parts, { type: rec.mimeType.split(';')[0] });
+        stream.getTracks().forEach(x => x.stop());
+        el.textContent = t('Record again', 'Snimi ponovo');
+        const s = document.querySelector('#attachmentStatus');
+        if (s)
+            s.textContent = t('Voice note ready', 'Glasovna poruka je spremna');
+    };
+    rec.start();
+    el.textContent = t('Stop recording', 'Zaustavi snimanje');
+    setTimeout(() => {
+        if (rec?.state === 'recording')
+            rec.stop();
+    }, 120000);
+};
+forms.send = async (b, f) => {
+    if (rec?.state === 'recording')
+        throw Error(t('Stop recording before sending.', 'Zaustavi snimanje pre slanja.'));
+    const file = b.attachment?.size ? b.attachment : recorded;
+    const a = file ? await upload(file) : null;
+    await api('message', { room: state.arg, body: b.body, media: a?.id, reply });
+    reply = null;
+    recorded = null;
+    f.reset();
+    document.querySelector('#attachmentStatus').textContent = '';
+    document.querySelector('#replying').textContent = '';
+    await update();
+};
+actions.messageOptions = el => {
+    const m = current.messages.find(m => String(m.id) === el.dataset.id);
+    const attr = 'data-id="' + m.id + '"';
+    modal(t('Message options', 'Opcije poruke'), '<div class="menu">' + button('replyMsg', t('Reply', 'Odgovori'), attr) + button('reactMsg', t('React', 'Reaguj') + ' ♡', attr) + button('forwardMsg', t('Forward', 'Prosledi'), attr) + (m.sender === state.me.id ? button('editMsg', t('Edit', 'Uredi'), attr) + button('unsendMsg', t('Unsend', 'Povuci poruku'), attr) : button('report', t('Report message', 'Prijavi poruku'), 'data-target="message:' + m.id + '"')) + '</div>');
+};
+actions.replyMsg = el => {
+    reply = el.dataset.id;
+    close();
+    document.querySelector('#replying').textContent = t('Replying to', 'Odgovor na') + ' #' + reply;
+    document.querySelector('#messageBody').focus();
+};
+actions.reactMsg = async (el) => {
+    await api('messageAction', { room: state.arg, message: el.dataset.id, kind: 'react', emoji: '♡' });
+    close();
+    await update();
+};
+actions.editMsg = el => {
+    const m = current.messages.find(m => String(m.id) === el.dataset.id);
+    modal(t('Edit message', 'Uredi poruku'), form('editMsg', '<input name="message" type="hidden" value="' + m.id + '">' + field('body', t('Message', 'Poruka'), 'textarea', { value: m.body }), t('Save', 'Sačuvaj')));
+};
+forms.editMsg = async (b) => {
+    await api('messageAction', { ...b, room: state.arg, kind: 'edit' });
+    close();
+    await update();
+};
+actions.unsendMsg = el => modal(t('Unsend this message?', 'Povući ovu poruku?'), button('confirmUnsend', t('Unsend', 'Povuci'), 'data-id="' + el.dataset.id + '"', 'danger'));
+actions.confirmUnsend = async (el) => {
+    await api('messageAction', { room: state.arg, message: el.dataset.id, kind: 'unsend' });
+    close();
+    await update();
+};
+let forwarded = '', attachment = null, source = null;
+export async function forward(body, mediaId = null, from = null) {
+    forwarded = body;
+    attachment = mediaId;
+    source = from;
+    const rooms = await api('rooms', {});
+    modal(t('Send to conversation', 'Pošalji u razgovor'), '<div class="menu">' + (rooms.map(r => r.title ? button('forwardTo', e(r.title), 'data-room="' + r.id + '"') : person(other(r)[0].account, button('forwardTo', t('Send', 'Pošalji'), 'data-room="' + r.id + '"'))).join('') || empty('messages', t('Start a conversation first', 'Prvo pokreni razgovor'))) + '</div>');
+}
+actions.forwardMsg = el => {
+    const m = current.messages.find(m => String(m.id) === el.dataset.id);
+    return forward(m.body, m.media, current.room.id);
+};
+actions.forwardTo = async (el) => {
+    await api('message', { room: el.dataset.room, body: forwarded, media: attachment, forwardFrom: source });
+    close();
+    await go('room/' + el.dataset.room);
+};
+actions.roomSettings = () => {
+    const { room: r, people } = current;
+    modal(t('Conversation', 'Razgovor'), '<div class="stack">' + people.map(p => person(p.account, r.creator === state.me.id && !r.pair && p.id !== state.me.id ? button('removeMember', t('Remove', 'Ukloni'), 'data-id="' + p.id + '"') : '')).join('') + (r.creator === state.me.id && !r.pair ? button('addMember', t('Add member', 'Dodaj člana')) : '') + form('roomEdit', (r.creator === state.me.id && !r.pair ? field('title', t('Group name', 'Ime grupe'), 'text', { value: r.title }) + field('photo', t('Group photo', 'Slika grupe'), 'file', { attrs: 'accept="image/png,image/jpeg,image/webp"', required: false }) : '') + '<label class="check"><input type="checkbox" name="pinned" ' + (r.pinned ? 'checked' : '') + '>' + t('Pin conversation', 'Zakači razgovor') + '</label><label class="check"><input type="checkbox" name="muted" ' + (r.muted ? 'checked' : '') + '>' + t('Mute conversation', 'Utišaj razgovor') + '</label>', t('Save', 'Sačuvaj')) + '</div>');
+};
+forms.roomEdit = async (b) => {
+    if (b.photo?.size)
+        b.avatar = (await upload(b.photo)).id;
+    delete b.photo;
+    await api('roomEdit', { ...b, room: state.arg, pinned: b.pinned === 'on', muted: b.muted === 'on' });
+    close();
+    await state.render();
+};
+let call = null;
+const sendSignal = (type, data = {}) => api('signal', { room: call.room, type, data });
+function clean() {
+    if (!call)
+        return;
+    const c = call;
+    call = null;
+    clearTimeout(c.timer);
+    c.pc?.close();
+    c.stream?.getTracks().forEach(x => x.stop());
+    if (dlg.open && dlg.querySelector('[data-call]'))
+        close();
+}
+async function end() {
+    if (call)
+        try {
+            await sendSignal('hangup');
+        }
+        finally {
+            clean();
+        }
+}
+actions.callStart = () => modal(t('Private call', 'Privatan poziv'), '<div class="menu">' + button('dial', t('Audio call', 'Audio poziv'), 'data-video="false"') + button('dial', t('Video call', 'Video poziv'), 'data-video="true"') + '</div>');
+actions.dial = async (el) => {
+    if (call)
+        return;
+    call = { room: state.arg, video: el.dataset.video === 'true', stage: 'ringing', candidates: [] };
+    try {
+        await sendSignal('ring', { video: call.video });
+        modal(t('Calling…', 'Pozivanje…'), '<div data-call>' + button('hangup', t('Cancel call', 'Otkaži poziv')) + '</div>');
+        call.timer = setTimeout(() => end().catch(() => {
+        }), 45000);
+    }
+    catch (ex) {
+        clean();
+        throw ex;
+    }
+};
+actions.hangup = end;
+actions.pickup = async () => {
+    if (call?.stage !== 'incoming')
+        return;
+    try {
+        await connectCall();
+        await sendSignal('accept');
+    }
+    catch (ex) {
+        await end();
+        throw ex;
+    }
+};
+async function connectCall() {
+    const c = call;
+    if (!navigator.mediaDevices)
+        throw Error(t('Private calls require HTTPS or localhost.', 'Privatni pozivi zahtevaju HTTPS ili localhost.'));
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: c.video });
+    if (call !== c) {
+        stream.getTracks().forEach(x => x.stop());
+        return;
+    }
+    c.stream = stream;
+    c.pc = new RTCPeerConnection({ iceServers: state.turn || [] });
+    stream.getTracks().forEach(tr => c.pc.addTrack(tr, stream));
+    c.stage = 'connected';
+    clearTimeout(c.timer);
+    modal(t('Private call', 'Privatan poziv'), '<div class="stack" data-call><video class="callvideo" id="remoteCall" autoplay playsinline></video><video class="callself" id="selfCall" muted autoplay playsinline></video>' + button('hangup', t('End call', 'Završi poziv'), '', 'danger') + '</div>');
+    document.querySelector('#selfCall').srcObject = stream;
+    c.pc.ontrack = ev => {
+        const v = document.querySelector('#remoteCall');
+        if (v)
+            v.srcObject = ev.streams[0];
+    };
+    c.pc.onicecandidate = ev => {
+        if (ev.candidate && call === c)
+            sendSignal('ice', ev.candidate.toJSON()).catch(() => {
+            });
+    };
+    c.pc.onconnectionstatechange = () => {
+        if (c.pc.connectionState === 'failed') {
+            toast(t('Call connection failed.', 'Veza za poziv nije uspela.'));
+            end().catch(() => {
+            });
+        }
+    };
+}
+export async function signal(s) {
+    try {
+        if (s.type === 'ring') {
+            if (call)
+                return;
+            const rs = await api('rooms', {});
+            const r = rs.find(x => x.id === s.room);
+            if (!r)
+                return;
+            call = { room: s.room, video: s.data.video === true, stage: 'incoming', candidates: [] };
+            modal(t('Incoming call', 'Dolazni poziv'), '<div class="stack" data-call>' + e(title(r)) + '<p>' + (call.video ? t('Video call', 'Video poziv') : t('Audio call', 'Audio poziv')) + '</p>' + button('pickup', t('Accept', 'Prihvati'), '', 'primary') + button('hangup', t('Decline', 'Odbij')) + '</div>');
+            call.timer = setTimeout(clean, 45000);
+            return;
+        }
+        if (!call || s.room !== call.room)
+            return;
+        if (s.type === 'hangup' || s.type === 'decline') {
+            clean();
+            return;
+        }
+        if (s.type === 'accept' && call.stage === 'ringing') {
+            await connectCall();
+            const offer = await call.pc.createOffer();
+            await call.pc.setLocalDescription(offer);
+            await sendSignal('offer', { sdp: offer.sdp, type: 'offer' });
+        }
+        if (s.type === 'ice') {
+            if (call.pc?.remoteDescription)
+                await call.pc.addIceCandidate(s.data);
+            else if (call.candidates.length < 100)
+                call.candidates.push(s.data);
+        }
+        if ((s.type === 'offer' || s.type === 'answer') && call.stage === 'connected') {
+            await call.pc.setRemoteDescription({ type: s.type, sdp: s.data.sdp });
+            for (const c of call.candidates)
+                await call.pc.addIceCandidate(c);
+            call.candidates = [];
+            if (s.type === 'offer') {
+                const a = await call.pc.createAnswer();
+                await call.pc.setLocalDescription(a);
+                await sendSignal('answer', { sdp: a.sdp, type: 'answer' });
+            }
+        }
+    }
+    catch (ex) {
+        await end().catch(() => {
+        });
+        toast(ex.message);
+    }
+}
+dlg.addEventListener('close', () => {
+    if (call && !dlg.open)
+        end().catch(() => {
+        });
+});
+window.addEventListener('hashchange', () => {
+    if (call)
+        end().catch(() => {
+        });
+    if (rec?.state === 'recording')
+        rec.stop();
+});
+actions.roomRequest = async (el) => {
+    const accept = el.dataset.accept === 'true';
+    await api('roomRequest', { room: state.arg, accept });
+    await go(accept ? 'room/' + state.arg : 'messages');
+};
+actions.removeMember = async (el) => {
+    await api('groupMember', { room: state.arg, target: el.dataset.id, remove: true });
+    close();
+    await state.render();
+};
+actions.addMember = async () => {
+    const ppl = await api('people', { group: 'followers' });
+    modal(t('Add a group member', 'Dodaj člana grupe'), '<div class="stack">' + (ppl.filter(x => !current.people.some(p => p.id === x.account.id)).map(x => person(x.account, button('inviteMember', t('Add', 'Dodaj'), 'data-id="' + x.account.id + '"'))).join('') || empty('team', t('No eligible followers', 'Nema dostupnih pratilaca'))) + '</div>');
+};
+actions.inviteMember = async (el) => {
+    await api('groupMember', { room: state.arg, target: el.dataset.id });
+    close();
+    await state.render();
+};
+actions.gifDialog = () => modal(t('Find a GIF', 'Pronađi GIF'), form('gifSearch', field('q', t('Search GIPHY', 'Pretraži GIPHY'), 'search'), t('Search', 'Pretraži')) + '<div id="gifList" class="gridmedia"></div><small>Powered by GIPHY</small>');
+forms.gifSearch = async (b) => {
+    const list = await api('gifs', b);
+    document.querySelector('#gifList').innerHTML = list.map(g => button('sendGIF', '<img loading="lazy" src="' + e(g.url) + '" alt="' + e(g.title) + '">', 'data-id="' + e(g.id) + '"')).join('') || '<small>' + t('No results', 'Nema rezultata') + '</small>';
+};
+actions.sendGIF = async (el) => {
+    await api('message', { room: state.arg, gif: el.dataset.id });
+    close();
+    await update();
+};

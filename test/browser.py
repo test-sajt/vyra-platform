@@ -1,0 +1,184 @@
+"""Real Chromium layout and interaction tests. Routes test-origin HTTP into an isolated VYRA database."""
+import base64, json, os, queue, shutil, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+from urllib.parse import urlsplit
+ROOT=Path(__file__).resolve().parents[1]
+ORIGIN="http://127.0.0.1:4173"
+exe=os.getenv("BROWSER_PATH") or next((p for p in [r"C:\Program Files\Google\Chrome\Application\chrome.exe",r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",shutil.which("chromium"),shutil.which("google-chrome")] if p and Path(p).exists()),None)
+if not exe: raise SystemExit("Set BROWSER_PATH to Chromium or Edge.")
+profile=tempfile.mkdtemp(prefix="vyra-browser-",dir=os.getenv("VYRA_BROWSER_TEMP") or None)
+bridge=subprocess.Popen(["node","test/browser-bridge.mjs"],cwd=ROOT,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf-8")
+def server(data):
+    bridge.stdin.write(json.dumps(data)+"\n");bridge.stdin.flush()
+    reply=json.loads(bridge.stdout.readline())
+    if "error" in reply: raise RuntimeError(reply["error"])
+    return reply
+a,b=os.pipe();c,d=os.pipe()
+args=[exe,"--headless=new","--no-first-run","--disable-gpu","--disable-background-networking","--disable-extensions","--remote-debugging-pipe","--user-data-dir="+profile,"about:blank"]
+if os.environ.get("VYRA_ISOLATED_BROWSER")=="1": args[1:1]=["--no-sandbox","--disable-dev-shm-usage","--disable-crash-reporter","--disable-popup-blocking"]
+if os.name=="nt":
+    import msvcrt
+    handles=[msvcrt.get_osfhandle(x) for x in (a,d)]
+    for h in handles: os.set_handle_inheritable(h,True)
+    args.insert(1,"--remote-debugging-io-pipes="+",".join(map(str,handles)))
+    si=subprocess.STARTUPINFO();si.lpAttributeList={"handle_list":handles}
+    proc=subprocess.Popen(args,startupinfo=si,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=open(os.path.join(profile,"browser.log"),"wb"))
+else:
+    def pipes(): os.dup2(a,3);os.dup2(d,4)
+    proc=subprocess.Popen(args,preexec_fn=pipes,pass_fds=(a,d,3,4),stdout=subprocess.DEVNULL,stderr=open(os.path.join(profile,"browser.log"),"wb"))
+os.close(a);os.close(d);events=queue.Queue();seq=0;sid=None;cookie="";errors=[]
+def reader():
+    buf=b""
+    while True:
+        chunk=os.read(c,65536)
+        if not chunk: return
+        buf+=chunk
+        while b"\0" in buf:
+            msg,buf=buf.split(b"\0",1);events.put(json.loads(msg))
+threading.Thread(target=reader,daemon=True).start()
+def send(method,params=None,session=None):
+    global seq
+    seq+=1;msg={"id":seq,"method":method,"params":params or {}}
+    if session: msg["sessionId"]=session
+    payload=json.dumps(msg).encode()+b"\0"
+    while payload: payload=payload[os.write(b,payload):]
+    return seq
+def handle(ev):
+    global cookie
+    method=ev.get("method","");p=ev.get("params",{})
+    if method=="Runtime.exceptionThrown": errors.append(p["exceptionDetails"].get("exception",{}).get("description","Browser exception"))
+    if method!="Fetch.requestPaused": return
+    req=p["request"];u=req["url"]
+    if not u.startswith(ORIGIN+"/"):
+        send("Fetch.failRequest",{"requestId":p["requestId"],"errorReason":"BlockedByClient"},sid);return
+    if urlsplit(u).path=="/api/events":
+        result={"status":200,"headers":[{"name":"Content-Type","value":"text/event-stream"}],"body":base64.b64encode(b"retry: 60000\n\n").decode()}
+    else:
+        h={k:v for k,v in req["headers"].items() if k.lower() not in ["host","connection","content-length","accept-encoding"]}
+        if cookie:h["Cookie"]=cookie
+        result=server({"url":u,"headers":h,"method":req["method"],"body":base64.b64encode(req.get("postData","").encode()).decode()})
+        for head in result["headers"]:
+            if head["name"].lower()=="set-cookie": cookie=head["value"].split(";")[0]
+    send("Fetch.fulfillRequest",{"requestId":p["requestId"],"responseCode":result["status"],"responseHeaders":result["headers"],"body":result["body"]},sid)
+def cmd(method,params=None,browser=False):
+    key=send(method,params,None if browser else sid)
+    while True:
+        ev=events.get(timeout=25)
+        if ev.get("id")==key:
+            if "error" in ev: raise RuntimeError(ev["error"])
+            return ev.get("result",{})
+        handle(ev)
+def js(expr):
+    r=cmd("Runtime.evaluate",{"expression":expr,"returnByValue":True,"awaitPromise":True})
+    if "exceptionDetails" in r:raise AssertionError(r["exceptionDetails"])
+    return r["result"].get("value")
+def wait(expr):
+    for _ in range(100):
+        if js(expr):return
+        time.sleep(.04)
+    raise AssertionError(expr+" / "+str(js("document.body.innerText.slice(-700)")))
+def click(sel):wait("!!document.querySelector("+json.dumps(sel)+")");js("document.querySelector("+json.dumps(sel)+").click()")
+def goto(page,sel):
+    js("location.hash="+json.dumps(page));wait("!!document.querySelector("+json.dumps(sel)+")")
+def form(name,fields):
+    sel='[data-form="'+name+'"]';wait("!!document.querySelector("+json.dumps(sel)+")")
+    js("(()=>{let f=document.querySelector("+json.dumps(sel)+");for(const [k,v] of Object.entries("+json.dumps(fields)+")){let i=f.elements.namedItem(k);if(i.type==='checkbox')i.checked=v;else i.value=v} f.requestSubmit()})()")
+def screenshot(name):
+    dest=os.getenv("VYRA_TEST_SCREENSHOTS")
+    if dest:
+        Path(dest).mkdir(parents=True,exist_ok=True)
+        (Path(dest)/(name+".png")).write_bytes(base64.b64decode(cmd("Page.captureScreenshot",{"format":"png"})["data"]))
+def direct(action,body):
+    r=server({"url":ORIGIN+"/api/"+action,"method":"POST","headers":{"Content-Type":"application/json","Cookie":cookie},"body":base64.b64encode(json.dumps(body).encode()).decode()})
+    if r["status"]!=200:raise AssertionError(action+" "+base64.b64decode(r["body"]).decode())
+    return json.loads(base64.b64decode(r["body"]))
+try:
+    print("Browser",cmd("Browser.getVersion",{},True)["product"],flush=True); target=next(x["targetId"] for x in cmd("Target.getTargets",{},True)["targetInfos"] if x["type"]=="page")
+    sid=cmd("Target.attachToTarget",{"targetId":target,"flatten":True},True)["sessionId"]
+    cmd("Fetch.enable",{"patterns":[{"urlPattern":"*"}]});cmd("Runtime.enable");cmd("Page.enable")
+    cmd("Page.navigate",{"url":ORIGIN+"/"});wait("!!document.querySelector('.mast .lang')")
+    for width in [320,360,375,390,414,430,768,1024,1366,1920]:
+        height=844 if width<768 else 1024 if width==768 else 820
+        cmd("Emulation.setDeviceMetricsOverride",{"width":width,"height":height,"deviceScaleFactor":1,"mobile":width<768})
+        expected="mobile" if height>width and width<=1100 else "desktop"
+        wait("document.querySelector('.art img').currentSrc.includes("+json.dumps(expected)+") && document.querySelector('.art img').complete")
+        assert js("document.documentElement.scrollWidth<=innerWidth")
+        assert js("(()=>{const a=document.querySelector('.art').getBoundingClientRect(),b=document.querySelector('.enter').getBoundingClientRect();return b.left>=a.left && b.right<=a.right && b.top>a.top+a.height*.85 && b.bottom<=a.bottom})()")
+        if width in [390,1366]:screenshot("landing-"+str(width))
+    print("PASS artwork switching, overlay geometry and overflow at 10 widths",flush=True)
+    cmd("Emulation.setDeviceMetricsOverride",{"width":320,"height":740,"deviceScaleFactor":1,"mobile":True})
+    click('[data-do="apply"]');form("apply",{"name":"Browser applicant","email":"browser@example.test","position":"QA Tester","experience":"Browser QA","technologies":"Chromium","availability":"Weekends","motivation":"Test a real workflow","consent":True})
+    wait("document.querySelector('dialog').innerText.includes('Application received')");click('dialog [data-do="close"]')
+    click(".enter");goto("register",'[data-form="register"]');form("register",{"username":"browser_owner","email":"browser_owner@example.test","password":"browser-secure-test","age":"18+","terms":True})
+    wait("document.querySelector('dialog').innerText.includes('Confirm your email')")
+    token=server({"control":"confirmation","email":"browser_owner@example.test"})["token"];goto("confirm="+token,'[data-form="auth"]')
+    form("auth",{"email":"browser_owner@example.test","password":"browser-secure-test"});wait("!!document.querySelector('.bottom')")
+    server({"control":"owner","username":"browser_owner"});direct("signup",{"username":"browser_creator","email":"creator@example.test","password":"browser-secure-test","age":"18+"})
+    direct("confirm",{"token":server({"control":"confirmation","email":"creator@example.test"})["token"]})
+    cmd("Page.reload");wait("!!document.querySelector('.bottom')")
+    goto("staff","#verificationList");form("accountSearch",{"q":"browser_creator","filter":"all"})
+    wait("document.querySelector('#verificationList').innerText.includes('browser_creator') && !document.querySelector('#verificationList').innerText.includes('browser_owner')")
+    click('#verificationList [data-do="verifyDialog"]');form("verification",{"reason":"Browser acceptance"});wait("!!document.querySelector('#verificationList .verifybadge')")
+    direct("edit",{"private":False})
+    js("document.querySelector('#verificationList').scrollIntoView({block:'center'})")
+    screenshot("owner-verification-320")
+    # Populate an isolated verified creator via the normal registration and publishing APIs.
+    owner_cookie=cookie
+    auth=server({"url":ORIGIN+"/api/signin","method":"POST","headers":{"Content-Type":"application/json"},"body":base64.b64encode(json.dumps({"email":"creator@example.test","password":"browser-secure-test"}).encode()).decode()})
+    creator_cookie=next(h["value"].split(";")[0] for h in auth["headers"] if h["name"].lower()=="set-cookie")
+    owner_id=direct("profile",{})["account"]["id"]
+    cookie=creator_cookie
+    creator_id=direct("profile",{})["account"]["id"]
+    direct("edit",{"private":False})
+    direct("follow",{"target":owner_id,"state":True})
+    posted=[]
+    for filename,mime,kind in [("public/brand/icon-192.png","image/png","post"),("test/clip.mp4","video/mp4","reel")]:
+        up=server({"url":ORIGIN+"/api/upload","method":"POST","headers":{"Cookie":cookie,"Content-Type":mime},"body":base64.b64encode((ROOT/filename).read_bytes()).decode()})
+        assert up["status"]==200
+        asset=json.loads(base64.b64decode(up["body"]))["id"]
+        posted.append(direct("publish",{"kind":kind,"caption":"Browser verification fixture","media":[asset]})["id"])
+    story=direct("publish",{"kind":"story","caption":"Verified story"})["id"]
+    direct("comment",{"post":posted[0],"body":"A verified comment"})
+    cookie=owner_cookie
+    direct("follow",{"target":creator_id,"state":True})
+    room=direct("openRoom",{"members":[creator_id]})["id"]
+    cookie=creator_cookie
+    direct("message",{"room":room,"body":"Verified message"})
+    cookie=owner_cookie
+    for width in [320,1366]:
+        cmd("Emulation.setDeviceMetricsOverride",{"width":width,"height":820,"deviceScaleFactor":1,"mobile":width<768})
+        for dest,selector in [("profile/"+creator_id,".profilehead .verifybadge"),("item/"+str(posted[0]),".posthead .verifybadge"),("explore","#results .verifybadge"),("messages","#rooms .verifybadge"),("room/"+room,".bubble .verifybadge"),("notifications",".notice .verifybadge"),("reels",".reelinfo .verifybadge")]:
+            goto(dest,selector)
+            wait("document.querySelector("+json.dumps(selector+" img")+").src.endsWith('/brand/vyra-verified.png')")
+            assert js("document.documentElement.scrollWidth<=innerWidth"),dest
+        wait("document.querySelector('.reel video').readyState>=2")
+        goto("profile/"+owner_id,".profilehead");click('[data-do="people"][data-mode="followers"]');wait("!!document.querySelector('dialog .verifybadge')");click('dialog [data-do="close"]')
+        goto("create",".filedrop");click('[data-do="tagPicker"]');form("tagSearch",{"q":"browser_creator"});wait("!!document.querySelector('#tagResults .verifybadge')");click('dialog [data-do="close"]')
+        goto("messages","#filterRooms");click('[data-do="compose"]');form("memberSearch",{"q":"browser_creator"});wait("!!document.querySelector('dialog .verifybadge')");click('dialog [data-do="close"]')
+        goto("item/"+str(posted[0]),".posthead .verifybadge");click('[data-do="share"]');click('[data-do="sendPost"]');wait("!!document.querySelector('dialog .verifybadge')")
+        ax=cmd("Accessibility.getFullAXTree")["nodes"]
+        assert any(node.get("name",{}).get("value")=="Verified by VYRA" for node in ax)
+        click('dialog [data-do="close"]')
+        goto("item/"+str(posted[0]),".posthead .verifybadge")
+        click('[data-do="comments"]');wait("!!document.querySelector('dialog .verifybadge')");click('dialog [data-do="close"]')
+        goto("home",'.stories');click('[data-do="story"]');wait("!!document.querySelector('dialog .verifybadge')");click('dialog [data-do="close"]')
+    print("PASS verified author on profile, feed item, comment, story, reels, search, chat list, message and activity at mobile and desktop sizes; real MP4 decoded",flush=True)
+    cmd("Emulation.setDeviceMetricsOverride",{"width":320,"height":740,"deviceScaleFactor":1,"mobile":True})
+    for page,sel in [("home",".stories"),("explore","#searchQ"),("create","#files"),("reels",".reel"),("profile",".profilehead"),("messages","#filterRooms"),("notifications",".notice"),("settings",'[data-form="prefs"]')]:
+        goto(page,sel);assert js("document.documentElement.scrollWidth<=innerWidth"),page
+    form("prefs",{"language":"en","theme":"light"});wait("document.documentElement.dataset.theme==='light'")
+    goto("create/story",'[data-form="publish"]');form("publish",{"caption":"Browser story","rights":True});wait("!!document.querySelector('[data-card]')")
+    goto("home",".stories");wait("!!document.querySelector('[data-do=story]')");click("[data-do=story]");wait("!!document.querySelector('#storyStage')");click('dialog [data-do=close]')
+    cmd("Emulation.setEmulatedMedia",{"features":[{"name":"prefers-reduced-motion","value":"reduce"}]})
+    assert js("matchMedia('(prefers-reduced-motion: reduce)').matches")
+    goto("profile",".profilehead");screenshot("profile-320");goto("staff","#verificationList");click('#verificationList [data-do=verifyDialog]');form("verification",{"reason":"Revoke in browser"});wait("!document.querySelector('#verificationList .verifybadge')")
+    assert not errors,errors
+    print("PASS recruitment, email registration, login, verification grant/revoke, 8 mobile routes, light mode, story publishing, reduced motion",flush=True)
+finally:
+    proc.terminate();bridge.stdin.close()
+    try:bridge.wait(timeout=10)
+    except subprocess.TimeoutExpired:bridge.terminate()
+    os.close(b);os.close(c)
+    try:proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:proc.kill()
+    shutil.rmtree(profile,ignore_errors=True)

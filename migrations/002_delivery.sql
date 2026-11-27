@@ -1,0 +1,14 @@
+CREATE TABLE publish_requests (actor uuid REFERENCES profiles ON DELETE CASCADE,key uuid NOT NULL,post bigint REFERENCES posts ON DELETE CASCADE,PRIMARY KEY(actor,key));
+ALTER TABLE publish_requests ENABLE ROW LEVEL SECURITY;
+CREATE TABLE delivery_events(id text PRIMARY KEY, received timestamptz DEFAULT now());
+ALTER TABLE delivery_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE push_subscriptions ADD COLUMN last_notice bigint NOT NULL DEFAULT 0;
+ALTER TABLE push_subscriptions ADD COLUMN next_try timestamptz NOT NULL DEFAULT now();
+ALTER TABLE media ADD COLUMN thumb bytea;
+CREATE INDEX media_by_owner ON media(owner);
+CREATE INDEX comments_author ON comments(author);
+CREATE INDEX notice_delivery ON notices(recipient,created);
+CREATE TABLE collaborations(post bigint REFERENCES posts ON DELETE CASCADE,member uuid REFERENCES profiles ON DELETE CASCADE,accepted boolean NOT NULL DEFAULT false,PRIMARY KEY(post,member));
+ALTER TABLE collaborations ENABLE ROW LEVEL SECURITY;
+CREATE TABLE daily_usage(actor uuid REFERENCES profiles ON DELETE CASCADE,day date NOT NULL DEFAULT current_date,minutes integer DEFAULT 0,PRIMARY KEY(actor,day));
+ALTER TABLE daily_usage ENABLE ROW LEVEL SECURITY;
