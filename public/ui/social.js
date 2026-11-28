@@ -109,6 +109,10 @@ function connect() {
             }, 1800);
         }
     });
+    const checkIncoming = () => import('./messages.js').then(m => m.checkIncoming()).catch(() => {});
+    ev.addEventListener('open', checkIncoming);
+    document.onvisibilitychange = () => { if (!document.hidden && state.me) checkIncoming(); };
+    if (navigator.serviceWorker) navigator.serviceWorker.onmessage = ev => { if (ev.data?.type === 'vyra-call') checkIncoming(); };
     ev.addEventListener('signal', async (event) => {
         const m = await import('./messages.js');
         await m.signal(JSON.parse(event.data));
@@ -116,9 +120,8 @@ function connect() {
     clearInterval(poll);
     poll = setInterval(() => {
         if (!document.hidden && state.me)
-            counts().catch(() => {
-            });
-    }, 20000);
+            { counts().catch(() => {}); checkIncoming(); }
+    }, 5000);
 }
 export async function display(page, arg, version) {
     clearTimeout(timer);
@@ -469,7 +472,7 @@ document.addEventListener('input', ev => {
         }
     }, 260);
 });
-const noticeLabels = () => ({ login: t('New sign-in', 'Nova prijava'), verified: t('Your account has been verified by VYRA.', 'VYRA je verifikovala tvoj nalog.'), like: t('liked your post', 'se sviđa tvoja objava'), comment: t('commented on your post', 'komentariše tvoju objavu'), reply: t('replied to your comment', 'odgovara na tvoj komentar'), comment_like: t('liked your comment', 'se sviđa tvoj komentar'), follow: t('followed you', 'te prati'), follow_request: t('requested to follow you', 'želi da te prati'), accepted: t('accepted your follow request', 'prihvata tvoj zahtev'), message_request: t('sent a message request', 'šalje zahtev za poruke'), message: t('sent a message', 'šalje poruku'), tag: t('tagged you', 'te označava'), mention: t('mentioned you', 'te pominje'), story_like: t('liked your story', 'se sviđa tvoja priča'), collaboration: t('invited you to collaborate', 'poziva te na saradnju'), warning: t('Account warning', 'Upozorenje naloga'), announcement: t('VYRA announcement', 'VYRA obaveštenje') });
+const noticeLabels = () => ({ login: t('New sign-in', 'Nova prijava'), verified: t('Your account has been verified by VYRA.', 'VYRA je verifikovala tvoj nalog.'), like: t('liked your post', 'se sviđa tvoja objava'), comment: t('commented on your post', 'komentariše tvoju objavu'), reply: t('replied to your comment', 'odgovara na tvoj komentar'), comment_like: t('liked your comment', 'se sviđa tvoj komentar'), follow: t('followed you', 'te prati'), follow_request: t('requested to follow you', 'želi da te prati'), accepted: t('accepted your follow request', 'prihvata tvoj zahtev'), message_request: t('sent a message request', 'šalje zahtev za poruke'), message: t('sent a message', 'šalje poruku'), call_ring: t('called you', 'te je pozvao/la'), tag: t('tagged you', 'te označava'), mention: t('mentioned you', 'te pominje'), story_like: t('liked your story', 'se sviđa tvoja priča'), collaboration: t('invited you to collaborate', 'poziva te na saradnju'), warning: t('Account warning', 'Upozorenje naloga'), announcement: t('VYRA announcement', 'VYRA obaveštenje') });
 async function notifications() {
     const data = await api('notices', {});
     const grouped = new Map();
@@ -482,7 +485,7 @@ async function notifications() {
             grouped.set(key, { ...notice, total: 1 });
     }
     const list = [...grouped.values()];
-    return '<div class="stack"><div class="sectionhead"><h2>' + t('Notifications', 'Obaveštenja') + '</h2>' + button('markRead', t('Mark all read', 'Označi sve kao pročitano')) + '</div>' + list.map(n => '<div class="notice">' + (n.account ? accountName(n.account) + ' ' : '') + e(noticeLabels()[n.kind] || n.kind) + (n.total > 1 ? ' ×' + n.total : '') + (['announcement', 'warning'].includes(n.kind) ? '<p>' + e(n.ref) + '</p>' : '') + ' <small>' + time(n.created) + '</small>' + (n.kind === 'follow_request' && n.account ? '<div class="chips">' + button('requestAction', t('Accept', 'Prihvati'), attr('id', n.account.id) + ' data-kind="accept"') + button('requestAction', t('Remove', 'Ukloni'), attr('id', n.account.id) + ' data-kind="remove"') + '</div>' : '') + (n.kind === 'collaboration' ? button('acceptCollab', t('Accept collaboration', 'Prihvati saradnju'), attr('post', n.ref)) : '') + (n.ref && !['announcement', 'warning'].includes(n.kind) ? '<a class="linkbtn btn" href="#' + (['message', 'message_request'].includes(n.kind) ? 'room/' : 'item/') + e(n.ref) + '">' + t('Open', 'Otvori') + '</a>' : '') + '</div>').join('') + (!list.length ? empty('notifications', t('No activity yet', 'Još nema aktivnosti')) : '') + '</div>';
+    return '<div class="stack"><div class="sectionhead"><h2>' + t('Notifications', 'Obaveštenja') + '</h2>' + button('markRead', t('Mark all read', 'Označi sve kao pročitano')) + '</div>' + list.map(n => '<div class="notice">' + (n.account ? accountName(n.account) + ' ' : '') + e(noticeLabels()[n.kind] || n.kind) + (n.total > 1 ? ' ×' + n.total : '') + (['announcement', 'warning'].includes(n.kind) ? '<p>' + e(n.ref) + '</p>' : '') + ' <small>' + time(n.created) + '</small>' + (n.kind === 'follow_request' && n.account ? '<div class="chips">' + button('requestAction', t('Accept', 'Prihvati'), attr('id', n.account.id) + ' data-kind="accept"') + button('requestAction', t('Remove', 'Ukloni'), attr('id', n.account.id) + ' data-kind="remove"') + '</div>' : '') + (n.kind === 'collaboration' ? button('acceptCollab', t('Accept collaboration', 'Prihvati saradnju'), attr('post', n.ref)) : '') + (n.ref && !['announcement', 'warning'].includes(n.kind) ? '<a class="linkbtn btn" href="#' + (['message', 'message_request', 'call_ring'].includes(n.kind) ? 'room/' : 'item/') + e(n.ref) + '">' + t('Open', 'Otvori') + '</a>' : '') + '</div>').join('') + (!list.length ? empty('notifications', t('No activity yet', 'Još nema aktivnosti')) : '') + '</div>';
 }
 actions.markRead = async () => {
     await api('readNotices', {});

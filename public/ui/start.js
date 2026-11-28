@@ -1,3 +1,4 @@
+import './ringtone.js';
 import { root, state, t, e, ico, brand, actions, forms, field, check, form, button, modal, close, toast, api, refresh, go } from './common.js';
 const nav = () => '<header class="mast">' + brand() + '<nav><a href="#about">' + t('About us', 'O nama') + '</a>' + button('lang', ico('globe') + (state.lang === 'en' ? 'EN' : 'SR'), '', 'lang') + '</nav></header>';
 const foot = () => '<footer class="foot"><span>VYRA</span><nav><a href="#privacy">' + t('Privacy', 'Privatnost') + '</a><a href="#terms">' + t('Terms', 'Uslovi') + '</a><a href="#help">' + t('Help', 'Pomoć') + '</a></nav></footer>';
@@ -201,5 +202,5 @@ catch (err) {
 }
 actions.reconnect = () => location.reload();
 if ('serviceWorker' in navigator)
-    navigator.serviceWorker.register('/sw.js').catch(() => {
+    navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).then(reg=>reg.update()).catch(() => {
     });

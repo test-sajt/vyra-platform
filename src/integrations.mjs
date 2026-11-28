@@ -1,4 +1,4 @@
-import { createPrivateKey, createHmac, createSign, timingSafeEqual } from 'node:crypto';
+import { createPrivateKey, createHmac, createSign, timingSafeEqual, createECDH, createCipheriv, randomBytes, hkdfSync } from 'node:crypto';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -95,39 +95,72 @@ function pushURL(raw) {
     return u;
 }
 export const pushReady = () => Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY && process.env.VAPID_SUBJECT);
+// RFC 8291: one encrypted aes128gcm record; no account or message text is exposed.
+export function encryptPush(keys, message) {
+    const receiver = Buffer.from(keys?.p256dh || '', 'base64url'), auth = Buffer.from(keys?.auth || '', 'base64url');
+    if (receiver.length !== 65 || receiver[0] !== 4 || auth.length !== 16) fail(400, 'Invalid push subscription keys. Register the device again.');
+    const ecdh = createECDH('prime256v1'), sender = ecdh.generateKeys(), salt = randomBytes(16);
+    const hk = (ikm, salt, info, len) => Buffer.from(hkdfSync('sha256', ikm, salt, info, len));
+    const ikm = hk(ecdh.computeSecret(receiver), auth, Buffer.concat([Buffer.from('WebPush: info\0'), receiver, sender]), 32);
+    const key = hk(ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0'), 16);
+    const nonce = hk(ikm, salt, Buffer.from('Content-Encoding: nonce\0'), 12);
+    const cipher = createCipheriv('aes-128-gcm', key, nonce);
+    const data = Buffer.concat([cipher.update(Buffer.concat([Buffer.from(JSON.stringify(message)), Buffer.from([2])])), cipher.final(), cipher.getAuthTag()]);
+    const header = Buffer.alloc(21); salt.copy(header); header.writeUInt32BE(4096,16); header[20]=sender.length;
+    return Buffer.concat([header,sender,data]);
+}
 export async function subscribe(d, id, b) {
-    if (!pushReady())
-        fail(503, 'Push delivery is not configured.');
+    if (!pushReady()) fail(503, 'Push delivery is not configured.');
     const u = pushURL(b.endpoint);
     if (b.remove) {
         await d.query('DELETE FROM push_subscriptions WHERE actor=$1 AND endpoint=$2', [id, u.href]);
         return { ok: true };
     }
-    if (!b.keys?.p256dh || !b.keys?.auth)
-        fail(400, 'Invalid push subscription.');
-    await d.query('INSERT INTO push_subscriptions(actor,endpoint,subscription,last_notice) VALUES($1,$2,$3,(SELECT coalesce(max(id),0) FROM notices WHERE recipient=$1)) ON CONFLICT(endpoint) DO UPDATE SET subscription=excluded.subscription WHERE push_subscriptions.actor=excluded.actor', [id, u.href, { endpoint: u.href, keys: b.keys }]);
+    try { encryptPush(b.keys, {type:'test'}); } catch { fail(400, 'Invalid push subscription. Register the device again.'); }
+    const result = await one(d, 'INSERT INTO push_subscriptions(actor,endpoint,subscription,last_notice) VALUES($1,$2,$3,(SELECT coalesce(max(id),0) FROM notices WHERE recipient=$1)) ON CONFLICT(endpoint) DO UPDATE SET subscription=excluded.subscription,next_try=now() WHERE push_subscriptions.actor=excluded.actor RETURNING actor', [id, u.href, { endpoint: u.href, keys: b.keys }]);
+    if (!result) fail(409, 'This browser subscription belongs to another VYRA account. Register a new device subscription.');
     return { ok: true };
 }
+async function deliverPush(sub, message, ttl=300, urgency='normal') {
+    const u = pushURL(sub.endpoint), pub = process.env.VAPID_PUBLIC_KEY, bytes = Buffer.from(pub, 'base64url');
+    const key = createPrivateKey({ key: { kty: 'EC', crv: 'P-256', x: bytes.subarray(1, 33).toString('base64url'), y: bytes.subarray(33).toString('base64url'), d: process.env.VAPID_PRIVATE_KEY }, format: 'jwk' });
+    const enc = o => Buffer.from(JSON.stringify(o)).toString('base64url'), payload = enc({ typ: 'JWT', alg: 'ES256' }) + '.' + enc({ aud: u.origin, exp: Math.floor(Date.now() / 1000) + 3600, sub: process.env.VAPID_SUBJECT });
+    const sig = createSign('SHA256').update(payload).sign({ key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+    const body = encryptPush(sub.subscription.keys, message);
+    const r = await fetch(u, { method:'POST', redirect:'error', headers:{ TTL:String(ttl), Urgency:urgency, Authorization:'vapid t='+payload+'.'+sig+', k='+pub, 'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream' }, body, signal:AbortSignal.timeout(5000) });
+    console.info('Web Push provider:', u.hostname, r.status, message.type);
+    return r;
+}
+export async function testPush(d,id,b) {
+    if (!pushReady()) fail(503,'Push delivery is not configured.');
+    const endpoint=pushURL(b.endpoint).href;
+    const sub=await one(d,'SELECT * FROM push_subscriptions WHERE actor=$1 AND endpoint=$2',[id,endpoint]);
+    if (!sub) fail(409,'Enable notifications on this device first.');
+    let r;
+    try { r=await deliverPush(sub,{type:'test'},60,'high'); }
+    catch { fail(502,'Push connection or subscription keys failed. Register the device again and check Render logs.'); }
+    if (r.status===404 || r.status===410) await d.query('DELETE FROM push_subscriptions WHERE endpoint=$1',[endpoint]);
+    if (!r.ok) return {ok:false,providerStatus:r.status};
+    return {ok:true,providerStatus:r.status};
+}
 export async function pushJobs(d) {
-    if (!pushReady())
-        return;
-    const pending = await rows(d, `SELECT s.*,x.latest FROM push_subscriptions s JOIN profiles p ON p.id=s.actor CROSS JOIN LATERAL(SELECT max(id) latest FROM notices WHERE recipient=s.actor AND NOT seen AND NOT blocked(s.actor,actor)) x WHERE x.latest>s.last_notice AND s.next_try<=now() AND p.active AND NOT p.suspended AND coalesce(p.settings->>'notices','on')='on' LIMIT 20`);
-    for (const sub of pending) {
+    if (!pushReady()) return;
+    const pending = await rows(d, `SELECT s.*,x.latest,r.expires AS ring_expires FROM push_subscriptions s JOIN profiles p ON p.id=s.actor
+      CROSS JOIN LATERAL(SELECT max(n.id) latest FROM notices n WHERE n.recipient=s.actor AND NOT blocked(s.actor,n.actor) AND ((n.kind<>'call_ring' AND NOT n.seen) OR (n.kind='call_ring' AND EXISTS(SELECT FROM incoming_calls c JOIN members m ON m.room=c.room AND m.uid=s.actor WHERE c.room::text=n.ref AND c.recipient=s.actor AND c.caller=n.actor AND c.expires>now() AND NOT m.muted)))) x
+      LEFT JOIN LATERAL(SELECT max(c.expires) expires FROM notices n JOIN incoming_calls c ON c.room::text=n.ref AND c.recipient=n.recipient AND c.caller=n.actor JOIN members m ON m.room=c.room AND m.uid=s.actor WHERE n.recipient=s.actor AND n.id>s.last_notice AND n.kind='call_ring' AND c.expires>now() AND NOT m.muted AND NOT blocked(s.actor,n.actor)) r ON true
+      WHERE x.latest>s.last_notice AND s.next_try<=now() AND p.active AND NOT p.suspended AND coalesce(p.settings->>'notices','on')='on' ORDER BY r.expires DESC NULLS LAST LIMIT 20`);
+    // Independent devices must not delay each other by sequential network timeouts.
+    await Promise.allSettled(pending.map(async sub => {
         try {
-            const u = pushURL(sub.endpoint), pub = process.env.VAPID_PUBLIC_KEY, bytes = Buffer.from(pub, 'base64url');
-            const key = createPrivateKey({ key: { kty: 'EC', crv: 'P-256', x: bytes.subarray(1, 33).toString('base64url'), y: bytes.subarray(33).toString('base64url'), d: process.env.VAPID_PRIVATE_KEY }, format: 'jwk' });
-            const enc = o => Buffer.from(JSON.stringify(o)).toString('base64url'), payload = enc({ typ: 'JWT', alg: 'ES256' }) + '.' + enc({ aud: u.origin, exp: Math.floor(Date.now() / 1000) + 3600, sub: process.env.VAPID_SUBJECT });
-            const sig = createSign('SHA256').update(payload).sign({ key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
-            const r = await fetch(u, { method: 'POST', redirect: 'error', headers: { TTL: '300', Authorization: 'vapid t=' + payload + '.' + sig + ', k=' + pub }, signal: AbortSignal.timeout(5000) });
-            if (r.status === 404 || r.status === 410)
-                await d.query('DELETE FROM push_subscriptions WHERE endpoint=$1', [sub.endpoint]);
-            else if (r.ok)
-                await d.query('UPDATE push_subscriptions SET last_notice=$2 WHERE endpoint=$1', [sub.endpoint, sub.latest]);
-            else
-                throw Error('Push unavailable');
+            const expiry = sub.ring_expires && new Date(sub.ring_expires).getTime();
+            const ringing=expiry>Date.now();
+            const r=await deliverPush(sub,ringing?{type:'call',expires:expiry}:{type:'activity'},ringing?Math.max(1,Math.min(45,Math.ceil((expiry-Date.now())/1000))):300,ringing?'high':'normal');
+            if (r.status===404 || r.status===410) await d.query('DELETE FROM push_subscriptions WHERE endpoint=$1',[sub.endpoint]);
+            else if(r.ok) await d.query('UPDATE push_subscriptions SET last_notice=greatest(last_notice,$2),next_try=now() WHERE endpoint=$1',[sub.endpoint,sub.latest]);
+            else throw Error('Push unavailable');
+        } catch(e) {
+            console.warn('Web Push delivery failed:',e.code||e.name);
+            await d.query("UPDATE push_subscriptions SET next_try=now()+interval '1 minute' WHERE endpoint=$1",[sub.endpoint]);
         }
-        catch {
-            await d.query("UPDATE push_subscriptions SET next_try=now()+interval '10 minutes' WHERE endpoint=$1", [sub.endpoint]);
-        }
-    }
+    }));
 }

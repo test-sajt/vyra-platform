@@ -1,4 +1,5 @@
 import { state, t, e, ico, ib, button, actions, forms, person, accountName, avatar, field, form, empty, modal, close, toast, api, upload, go, dlg } from './common.js';
+import { startRingtone, stopRingtone } from './ringtone.js';
 import { media } from './social.js';
 let current = null, reply = null, rec = null, recorded = null, chosen = new Set(), query = '', typingTime = 0;
 const other = r => r.people.filter(p => p.id !== state.me.id);
@@ -43,7 +44,7 @@ export async function room(id) {
     const people = current.people.filter(p => p.id !== state.me.id);
     const presence = await api('presence', { ids: people.map(p => p.id) });
     const active = people.length === 1 ? presence[0] : null;
-    return '<div class="stack"><div class="sectionhead"><div class="grow">' + (current.room.title ? '<h2>' + e(current.room.title) + '</h2>' : person(people[0].account)) + (active ? '<small>' + (active.online ? t('Online', 'Na mreži') : t('Last active', 'Poslednja aktivnost') + ' ' + new Date(active.last_active).toLocaleString()) + '</small>' : '') + '</div>' + (people.length === 1 ? ib('callStart', 'phone', t('Private call', 'Privatan poziv')) : '') + ib('roomSettings', 'more', t('Conversation settings', 'Podešavanja razgovora')) + '</div>' + (current.room.pending ? '<div class="panel stack"><strong>' + t('Message request', 'Zahtev za poruke') + '</strong><div class="chips">' + button('roomRequest', t('Accept', 'Prihvati'), 'data-accept="true"') + button('roomRequest', t('Decline', 'Odbij'), 'data-accept="false"') + '</div></div>' : '') + '<div class="msgs" id="msgList">' + current.messages.map(msg).join('') + '</div><small id="typing" aria-live="polite"></small>' + form('send', '<div id="replying"></div>' + field('body', t('Message', 'Poruka'), 'textarea', { required: false, attrs: 'maxlength="4000" id="messageBody"' }) + '<div class="chips">' + button('attach', ico('photo') + t('Attach', 'Dodaj fajl')) + button('voice', t('Record voice', 'Snimi glas')) + (state.gifs ? button('gifDialog', 'GIF') : '') + '</div><input name="attachment" id="attach" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,audio/webm,audio/ogg" class="hidden"><small id="attachmentStatus"></small>', t('Send', 'Pošalji')) + '</div>';
+    return '<div class="stack"><div class="sectionhead"><div class="grow">' + (current.room.title ? '<h2>' + e(current.room.title) + '</h2>' : person(people[0].account)) + (active ? '<small>' + (active.online ? t('Online', 'Na mreži') : t('Last active', 'Poslednja aktivnost') + ' ' + new Date(active.last_active).toLocaleString()) + '</small>' : '') + '</div>' + (people.length === 1 && current.room.pair && !current.room.pending && state.callsEnabled !== false ? ib('callStart', 'phone', t('Private call', 'Privatan poziv')) : '') + ib('roomSettings', 'more', t('Conversation settings', 'Podešavanja razgovora')) + '</div>' + (current.room.pending ? '<div class="panel stack"><strong>' + t('Message request', 'Zahtev za poruke') + '</strong><div class="chips">' + button('roomRequest', t('Accept', 'Prihvati'), 'data-accept="true"') + button('roomRequest', t('Decline', 'Odbij'), 'data-accept="false"') + '</div></div>' : '') + '<div class="msgs" id="msgList">' + current.messages.map(msg).join('') + '</div><small id="typing" aria-live="polite"></small>' + form('send', '<div id="replying"></div>' + field('body', t('Message', 'Poruka'), 'textarea', { required: false, attrs: 'maxlength="4000" id="messageBody"' }) + '<div class="chips">' + button('attach', ico('photo') + t('Attach', 'Dodaj fajl')) + button('voice', t('Record voice', 'Snimi glas')) + (state.gifs ? button('gifDialog', 'GIF') : '') + '</div><input name="attachment" id="attach" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,audio/webm,audio/ogg" class="hidden"><small id="attachmentStatus"></small>', t('Send', 'Pošalji')) + '</div>';
 }
 async function update() {
     if (state.page === 'messages') {
@@ -190,6 +191,7 @@ function clean() {
     const c = call;
     call = null;
     clearTimeout(c.timer);
+    stopRingtone();
     c.pc?.close();
     c.stream?.getTracks().forEach(x => x.stop());
     if (dlg.open && dlg.querySelector('[data-call]'))
@@ -212,6 +214,7 @@ actions.dial = async (el) => {
     try {
         await sendSignal('ring', { video: call.video });
         modal(t('Calling…', 'Pozivanje…'), '<div data-call>' + button('hangup', t('Cancel call', 'Otkaži poziv')) + '</div>');
+        startRingtone();
         call.timer = setTimeout(() => end().catch(() => {
         }), 45000);
     }
@@ -225,8 +228,11 @@ actions.pickup = async () => {
     if (call?.stage !== 'incoming')
         return;
     try {
+        const c = call;
+        c.stage = 'connecting';
+        stopRingtone();
         await connectCall();
-        await sendSignal('accept');
+        if (call === c) await sendSignal('accept');
     }
     catch (ex) {
         await end();
@@ -237,16 +243,20 @@ async function connectCall() {
     const c = call;
     if (!navigator.mediaDevices)
         throw Error(t('Private calls require HTTPS or localhost.', 'Privatni pozivi zahtevaju HTTPS ili localhost.'));
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: c.video });
+    if (!window.RTCPeerConnection) throw Error(t('Calls are not supported by this browser.', 'Ovaj pregledač ne podržava pozive.'));
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: c.video ? { width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }, frameRate: { ideal: 24, max: 30 } } : false });
     if (call !== c) {
         stream.getTracks().forEach(x => x.stop());
         return;
     }
     c.stream = stream;
-    c.pc = new RTCPeerConnection({ iceServers: state.turn || [] });
+    const { iceServers, maxSeconds } = await api('callIce', { room: c.room });
+    if (call !== c) return;
+    c.pc = new RTCPeerConnection({ iceServers });
     stream.getTracks().forEach(tr => c.pc.addTrack(tr, stream));
     c.stage = 'connected';
     clearTimeout(c.timer);
+    c.timer = setTimeout(() => { if (call === c) end().catch(() => {}); }, maxSeconds * 1000);
     modal(t('Private call', 'Privatan poziv'), '<div class="stack" data-call><video class="callvideo" id="remoteCall" autoplay playsinline></video><video class="callself" id="selfCall" muted autoplay playsinline></video>' + button('hangup', t('End call', 'Završi poziv'), '', 'danger') + '</div>');
     document.querySelector('#selfCall').srcObject = stream;
     c.pc.ontrack = ev => {
@@ -260,12 +270,17 @@ async function connectCall() {
             });
     };
     c.pc.onconnectionstatechange = () => {
-        if (c.pc.connectionState === 'failed') {
+        if (call === c && c.pc.connectionState === 'failed') {
             toast(t('Call connection failed.', 'Veza za poziv nije uspela.'));
             end().catch(() => {
             });
         }
     };
+}
+export async function checkIncoming() {
+    if (call || !state.me || state.callsEnabled === false) return;
+    const result = await api('incomingCall');
+    if (result.call && !call) await signal(result.call);
 }
 export async function signal(s) {
     try {
@@ -274,11 +289,15 @@ export async function signal(s) {
                 return;
             const rs = await api('rooms', {});
             const r = rs.find(x => x.id === s.room);
-            if (!r)
+            if (!r || call || state.callsEnabled === false)
                 return;
-            call = { room: s.room, video: s.data.video === true, stage: 'incoming', candidates: [] };
+            // Revalidate after the asynchronous room lookup to avoid stale push invitations.
+            const live = (await api('incomingCall')).call;
+            if (call || !live || live.room !== s.room || live.from !== s.from) return;
+            call = { room: s.room, video: live.data.video === true, stage: 'incoming', candidates: [] };
             modal(t('Incoming call', 'Dolazni poziv'), '<div class="stack" data-call>' + e(title(r)) + '<p>' + (call.video ? t('Video call', 'Video poziv') : t('Audio call', 'Audio poziv')) + '</p>' + button('pickup', t('Accept', 'Prihvati'), '', 'primary') + button('hangup', t('Decline', 'Odbij')) + '</div>');
-            call.timer = setTimeout(clean, 45000);
+            if (live.notify === true) startRingtone();
+            call.timer = setTimeout(clean, Math.max(0, Math.min(45000, new Date(live.expires).getTime() - Date.now())));
             return;
         }
         if (!call || s.room !== call.room)
@@ -288,10 +307,14 @@ export async function signal(s) {
             return;
         }
         if (s.type === 'accept' && call.stage === 'ringing') {
+            const c = call;
+            c.stage = 'connecting';
+            stopRingtone();
             await connectCall();
-            const offer = await call.pc.createOffer();
-            await call.pc.setLocalDescription(offer);
-            await sendSignal('offer', { sdp: offer.sdp, type: 'offer' });
+            if (call !== c) return;
+            const offer = await c.pc.createOffer();
+            await c.pc.setLocalDescription(offer);
+            if (call === c) await sendSignal('offer', { sdp: offer.sdp, type: 'offer' });
         }
         if (s.type === 'ice') {
             if (call.pc?.remoteDescription)

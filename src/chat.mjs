@@ -1,3 +1,4 @@
+import { callsEnabled } from './turn.mjs';
 import { gif } from './gifs.mjs';
 import { one, rows, fail, str, identifier, number, uuid, names, notify } from './core.mjs';
 export const streams = new Map();
@@ -15,6 +16,27 @@ export async function roomAccess(d, id, room) {
 async function canContact(d, id, to, allowRequest = false) {
     if (!await one(d, `SELECT FROM profiles p WHERE id=$2 AND active AND NOT suspended AND NOT blocked($1,id) AND (NOT p.teen AND (coalesce(settings->>'messages','followers')='anyone' OR ($3::boolean AND settings->>'messages'='requests')) OR EXISTS(SELECT FROM follows WHERE actor=p.id AND target=$1 AND accepted))`, [id, to, allowRequest]))
         fail(403, 'This account accepts messages from people it follows.');
+}
+export async function callAccess(d, id, room) {
+    const r = await roomAccess(d, id, room);
+    const people = await participants(d, id, r.id);
+    if (!r.pair || people.length !== 2 || await one(d, 'SELECT FROM members WHERE room=$1 AND pending', [r.id]))
+        fail(403, 'An accepted private conversation is required.');
+    await canContact(d, id, people.find(x => x.id !== id).id, true);
+    return r;
+}
+export async function incomingCall(d, id) {
+    if (!callsEnabled()) return null;
+    const list = await rows(d, `SELECT room,caller,video,expires FROM incoming_calls WHERE recipient=$1 AND expires>now() AND NOT blocked($1,caller) ORDER BY expires DESC LIMIT 10`, [id]);
+    for (const c of list) {
+        try {
+            await callAccess(d, c.caller, c.room);
+            await callAccess(d, id, c.room);
+            const pref = await one(d, `SELECT NOT m.muted AND coalesce(p.settings->>'notices','on')='on' AS notify FROM members m JOIN profiles p ON p.id=m.uid WHERE m.room=$1 AND m.uid=$2`, [c.room,id]);
+            return { notify: pref?.notify === true, room: c.room, from: c.caller, type: 'ring', data: { video: c.video }, expires: c.expires };
+        } catch (e) { if (e.status !== 403) throw e; }
+    }
+    return null;
 }
 export async function chat(action, c) {
     const { d, b, me } = c, id = me.id;
@@ -149,11 +171,30 @@ export async function chat(action, c) {
         return { ok: true };
     }
     if (action === 'signal') {
-        if (people.length !== 2 || !['ring', 'accept', 'decline', 'offer', 'answer', 'ice', 'hangup'].includes(b.type))
+        if (!r.pair || people.length !== 2 || !['ring', 'accept', 'decline', 'offer', 'answer', 'ice', 'hangup'].includes(b.type))
             fail(400, 'Invalid private call.');
-        await canContact(d, id, people.find(x => x.id !== id).id, true);
+        if (!['hangup', 'decline'].includes(b.type)) {
+            if (!callsEnabled()) fail(503, 'Private calls are temporarily disabled.');
+            await canContact(d, id, people.find(x => x.id !== id).id, true);
+        }
         if (JSON.stringify(b.data || {}).length > 24000)
             fail(400, 'Call signal too large.');
+        if (b.type === 'ring') {
+            const target = people.find(x => x.id !== id);
+            // Both sides must be eligible to participate, including teen privacy rules.
+            await callAccess(d, target.id, r.id);
+            await d.query('DELETE FROM incoming_calls WHERE expires<=now()');
+            const inserted = await one(d, `INSERT INTO incoming_calls(room,caller,recipient,video,expires) VALUES($1,$2,$3,$4,now()+interval '45 seconds') ON CONFLICT(room) DO NOTHING RETURNING room`, [r.id,id,target.id,b.data?.video === true]);
+            if (!inserted) fail(409, 'A call is already ringing in this conversation.');
+            if (!target.muted) await notify(d,target.id,id,'call_ring',r.id);
+        } else if (b.type === 'accept') {
+            const accepted = await one(d, 'DELETE FROM incoming_calls WHERE room=$1 AND recipient=$2 AND expires>now() RETURNING room', [r.id,id]);
+            if (!accepted) fail(409, 'This incoming call has ended.');
+            await d.query("UPDATE notices SET seen=true WHERE kind='call_ring' AND ref=$1 AND recipient=$2",[r.id,id]);
+        } else if (['decline','hangup'].includes(b.type)) {
+            await d.query('DELETE FROM incoming_calls WHERE room=$1 AND (caller=$2 OR recipient=$2)', [r.id,id]);
+            await d.query("UPDATE notices SET seen=true WHERE kind='call_ring' AND ref=$1 AND recipient=ANY($2::uuid[])",[r.id,people.map(p=>p.id)]);
+        }
         ping('signal', { type: b.type, data: b.data || {} });
         return { ok: true };
     }

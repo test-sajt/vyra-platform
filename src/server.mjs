@@ -1,4 +1,4 @@
-import { qr, transcode, deliveryWebhook, pushReady, pushJobs, subscribe } from './integrations.mjs';
+import { qr, transcode, deliveryWebhook, pushReady, pushJobs, subscribe, testPush } from './integrations.mjs';
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +9,8 @@ import { staff, apply, jobs } from './staff.mjs';
 import { gifs } from './gifs.mjs';
 import { community } from './community.mjs';
 import { social } from './social.mjs';
-import { chat, streams, emit } from './chat.mjs';
+import { callsEnabled, credentialLimits, issueIceServers } from './turn.mjs';
+import { chat, streams, emit, callAccess, incomingCall } from './chat.mjs';
 import { upload, allowedMedia, validateMedia } from './media.mjs';
 const root = fileURLToPath(new URL('../public/', import.meta.url)), brandNames = ['vyra-mobile', 'vyra-desktop', 'vyra-icon', 'vyra-verified'];
 const formats = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' };
@@ -37,6 +38,10 @@ async function extras(action, c) {
         return rows(d, 'SELECT * FROM features ORDER BY key');
     if (action === 'push')
         return subscribe(d, id, b);
+    if (action === 'testPush') {
+        await rate(d, 'push:test:' + id, 3, 5);
+        return testPush(d,id,b);
+    }
     if (action === 'settings') {
         const old = me.settings || {}, next = { ...old };
         const options = { theme: ['dark', 'light', 'system'], language: ['en', 'sr'], messages: ['followers', 'requests', 'anyone'], motion: ['system', 'reduce'], autoplay: ['on', 'off'], data: ['normal', 'low'], recommendations: ['on', 'off'], emailNotices: ['on', 'off'], notices: ['on', 'off'], activity: ['on', 'off'], tags: ['following', 'everyone', 'off'], mentions: ['following', 'everyone', 'off'], comments: ['audience', 'following', 'off'], sensitive: ['limit', 'show'], storyAudience: ['followers', 'close'] };
@@ -114,28 +119,28 @@ async function extras(action, c) {
         return one(d, "SELECT (SELECT count(*) FROM notices WHERE recipient=$1 AND NOT seen AND NOT blocked($1,actor)) unread,(SELECT count(*) FROM messages m JOIN members s ON s.room=m.room WHERE s.uid=$1 AND m.id>s.seen AND m.sender<>$1 AND NOT blocked($1,m.sender) AND NOT EXISTS(SELECT FROM members others WHERE others.room=s.room AND blocked($1,others.uid))) messages", [id]);
     }
 }
-export async function createApp({ dir = process.env.DATA_DIR || './data', worker = true } = {}) {
+export async function createApp({ dir = process.env.DATA_DIR || './data', worker = true, turnFetch = globalThis.fetch } = {}) {
     if (process.env.NODE_ENV === 'production' && (!hosted || !origin.startsWith('https://')))
         throw Error('Production requires Supabase Auth and an HTTPS APP_ORIGIN.');
     const db = await database(dir);
     const unlisten = await db.listen('vyra_activity', uid => emit(uid, 'activity', {}));
-    let busy = false;
+    let mailBusy = false, pushBusy = false;
+    const runPush = async () => {
+        if (pushBusy) return;
+        pushBusy = true;
+        try { await pushJobs(db); }
+        catch(e) { console.error('Web Push worker:',e.code||e.name); }
+        finally { pushBusy = false; }
+    };
     const interval = worker ? setInterval(async () => {
-        if (busy)
-            return;
-        busy = true;
-        try {
-            await jobs(db);
-            await pushJobs(db);
-        }
-        catch (e) {
-            console.error('Background delivery:', e.code || e.name);
-        }
-        finally {
-            busy = false;
-        }
+        if (mailBusy) return;
+        mailBusy = true;
+        try { await jobs(db); }
+        catch (e) { console.error('Mail/maintenance worker:',e.code||e.name); }
+        finally { mailBusy = false; }
     }, 15000) : null;
-    interval?.unref();
+    const pushInterval = worker ? setInterval(runPush, 3000) : null;
+    interval?.unref(); pushInterval?.unref();
     const server = http.createServer(async (req, res) => {
         try {
             const path = decodeURIComponent(new URL(req.url, 'http://local').pathname), method = req.method;
@@ -216,8 +221,13 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
             if (path.startsWith('/api/')) {
                 const action = path.substring(5);
                 const ctx = await identity(db, req);
+                if (action === 'incomingCall' && method === 'GET') {
+                    if (!ctx.me) fail(401, 'Sign in to continue.');
+                    const result = await db.transaction(d => incomingCall(d,ctx.me.id));
+                    return json(res, { call: result });
+                }
                 if (action === 'bootstrap' && method === 'GET') {
-                    return json(res, { me: ctx.me, gifs: Boolean(process.env.GIPHY_API_KEY), vapid: pushReady() ? process.env.VAPID_PUBLIC_KEY : null, positions: await config(db, 'positions', roles), allPositions: roles, about: await config(db, 'about', {}), hosted: hosted ? { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_PUBLISHABLE_KEY } : null, turn: ctx.me && process.env.TURN_URL && process.env.TURN_SECRET ? await turn(ctx.me.id) : [], maintenance: await config(db, 'maintenance', false) });
+                    return json(res, { me: ctx.me, gifs: Boolean(process.env.GIPHY_API_KEY), vapid: pushReady() ? process.env.VAPID_PUBLIC_KEY : null, positions: await config(db, 'positions', roles), allPositions: roles, about: await config(db, 'about', {}), hosted: hosted ? { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_PUBLISHABLE_KEY } : null, callsEnabled: callsEnabled(), maintenance: await config(db, 'maintenance', false) });
                 }
                 if (method !== 'POST')
                     fail(405, 'Use POST.');
@@ -266,6 +276,16 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 }
                 if (!b || Array.isArray(b) || typeof b !== 'object')
                     fail(400, 'Expected an object.');
+                if (action === 'callIce') {
+                    if (!callsEnabled()) fail(503, 'Private calls are temporarily disabled.');
+                    await db.transaction(d => callAccess(d, ctx.me.id, b.room));
+                    const limits = credentialLimits();
+                    await rate(db, 'turn:user:' + ctx.me.id, limits.user, 1440);
+                    await rate(db, 'turn:global', limits.global, 1440);
+                    return json(res, await issueIceServers(ctx.me.id, turnFetch));
+                }
+                if (action === 'signal' && b.type === 'ring')
+                    await rate(db, 'call:ring:' + ctx.me.id, 10, 10);
                 const after = [];
                 const val = await db.transaction(async (d) => {
                     const c = { ...ctx, d, b, res, ip, device, after };
@@ -321,7 +341,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
         }
     });
     return { server, db, close: async () => {
-            clearInterval(interval);
+            clearInterval(interval); clearInterval(pushInterval);
             for (const set of streams.values())
                 for (const s of set)
                     s.end();
@@ -331,11 +351,6 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
             await unlisten();
             await db.close();
         } };
-}
-async function turn(id) {
-    const { createHmac } = await import('node:crypto');
-    const username = Math.floor(Date.now() / 1000 + 3600) + ':' + id;
-    return [{ urls: process.env.TURN_URL, username, credential: createHmac('sha1', process.env.TURN_SECRET).update(username).digest('base64') }];
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     const app = await createApp();

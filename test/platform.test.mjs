@@ -7,9 +7,22 @@ import { join } from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { one, uuid } from '../src/core.mjs';
 import { jobs } from '../src/staff.mjs';
+import { pushJobs } from '../src/integrations.mjs';
+import { createECDH, randomBytes, hkdfSync, createDecipheriv } from 'node:crypto';
 test('VYRA multi-account HTTP and database acceptance', async (t) => {
     const dir = await mkdtemp(join(tmpdir(), 'vyra-test-'));
-    let app = await createApp({ dir, worker: false });
+    let issued = 0, providerError = false;
+    const turnFetch = async (url, init) => {
+        issued++;
+        assert.equal(url, 'https://rtc.live.cloudflare.com/v1/turn/keys/' + 'a'.repeat(32) + '/credentials/generate-ice-servers');
+        assert.equal(init.headers.Authorization, 'Bearer mock-server-secret');
+        assert.equal(JSON.parse(init.body).ttl, 1800);
+        return providerError ? new Response('', { status: 502 }) : Response.json({ iceServers: [
+            { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.cloudflare.com:53'] },
+            { urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turns:turn.cloudflare.com:443?transport=tcp'], username: 'temporary-user', credential: 'temporary-credential' }
+        ] }, { status: 201 });
+    };
+    let app = await createApp({ dir, worker: false, turnFetch });
     await new Promise(r => app.server.listen(socketPath, r));
     let base = 'http://localhost';
     t.after(() => app.close());
@@ -122,7 +135,7 @@ test('VYRA multi-account HTTP and database acceptance', async (t) => {
         await api('profile', { target: a.id }, b.cookie, 404);
         assert.equal((await fetch(base + '/media/' + media, { headers: { Cookie: b.cookie } })).status, 404);
     });
-    await t.test('group membership, mediated requests, privacy-protective profile QR and independent staff roles', async () => {
+    await t.test('group membership, mediated requests, privacy-protective profile QR and independent staff roles', async (tt) => {
         await api('settings', { messages: 'anyone' }, admin.cookie);
         await api('settings', { messages: 'anyone' }, mod.cookie);
         const room = (await api('openRoom', { members: [admin.id, mod.id], title: 'QA team' }, owner.cookie)).data.id;
@@ -134,7 +147,100 @@ test('VYRA multi-account HTTP and database acceptance', async (t) => {
         await api('settings', { messages: 'requests' }, mod.cookie);
         const pending = (await api('openRoom', { members: [mod.id] }, admin.cookie)).data.id;
         await api('message', { room: pending, body: 'Hello' }, admin.cookie, 403);
-        await api('roomRequest', { room: pending, accept: true }, mod.cookie);
+        await tt.test('Cloudflare TURN credentials are scoped to accepted private conversations', async (turnTest) => {
+            const env = { CLOUDFLARE_TURN_KEY_ID: 'a'.repeat(32), CLOUDFLARE_TURN_API_TOKEN: 'mock-server-secret', TURN_USER_DAILY_LIMIT: '2', TURN_GLOBAL_DAILY_LIMIT: '3', VYRA_CALLS_ENABLED: 'true' };
+            const prev = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
+            Object.assign(process.env, env);
+            try {
+                await api('callIce', { room: pending }, '', 401);
+                await api('callIce', { room: pending }, owner.cookie, 403);
+                await api('callIce', { room: pending }, admin.cookie, 403);
+                await api('callIce', { room }, owner.cookie, 403);
+                assert.equal(issued, 0);
+                const boot = await (await fetch(base + '/api/bootstrap', { headers: { Cookie: admin.cookie } })).text();
+                assert.ok(!boot.includes('mock-server-secret') && !boot.includes('temporary-credential'));
+                await api('roomRequest', { room: pending, accept: true }, mod.cookie);
+                await turnTest.test('incoming call recovery, notification, mute, expiry and authorization', async () => {
+                    const getCall = async (cookie, status = 200) => {
+                        const response = await fetch(base + '/api/incomingCall', { headers: { Cookie: cookie } });
+                        assert.equal(response.status, status);
+                        return (await response.json()).call;
+                    };
+                    await getCall('', 401);
+                    await api('signal', { room: pending, type: 'ring', data: { video: true } }, admin.cookie);
+                    const incoming = await getCall(mod.cookie);
+                    assert.equal(incoming.room, pending);
+                    assert.equal(incoming.data.video, true);
+                    assert.equal(incoming.notify, true);
+                    assert.equal(await getCall(owner.cookie), null);
+                    assert.equal(await getCall(admin.cookie), null);
+                    assert.equal((await one(app.db, "SELECT count(*) qty FROM notices WHERE kind='call_ring' AND recipient=$1 AND ref=$2", [mod.id,pending])).qty, 1);
+                    const vapid = createECDH('prime256v1'); vapid.generateKeys();
+                    const vars = { VAPID_PUBLIC_KEY: vapid.getPublicKey().toString('base64url'), VAPID_PRIVATE_KEY: vapid.getPrivateKey().toString('base64url'), VAPID_SUBJECT: 'mailto:qa@example.test' };
+                    const old = Object.fromEntries(Object.keys(vars).map(k=>[k,process.env[k]]));
+                    const oldFetch = globalThis.fetch;
+                    const endpoint = 'https://fcm.googleapis.com/fcm/send/vyra-test';
+                    const receiver=createECDH('prime256v1'); const receiverPublic=receiver.generateKeys(); const authSecret=randomBytes(16);
+                    const keys={p256dh:receiverPublic.toString('base64url'),auth:authSecret.toString('base64url')};
+                    function decrypt(body) {
+                        const salt=body.subarray(0,16), serverPublic=body.subarray(21,21+body[20]), encrypted=body.subarray(21+body[20]);
+                        const hk=(ikm,salt,info,len)=>Buffer.from(hkdfSync('sha256',ikm,salt,info,len));
+                        const ikm=hk(receiver.computeSecret(serverPublic),authSecret,Buffer.concat([Buffer.from('WebPush: info\0'),receiverPublic,serverPublic]),32);
+                        const decipher=createDecipheriv('aes-128-gcm',hk(ikm,salt,Buffer.from('Content-Encoding: aes128gcm\0'),16),hk(ikm,salt,Buffer.from('Content-Encoding: nonce\0'),12));
+                        decipher.setAuthTag(encrypted.subarray(-16));const plaintext=Buffer.concat([decipher.update(encrypted.subarray(0,-16)),decipher.final()]);assert.equal(plaintext.at(-1),2);return JSON.parse(plaintext.subarray(0,-1));
+                    }
+                    try {
+                        Object.assign(process.env, vars);
+                        await app.db.query('INSERT INTO push_subscriptions(actor,endpoint,subscription,last_notice) VALUES($1,$2,$3,0)', [mod.id,endpoint, { endpoint, keys }]);
+                        let deliveries = 0;
+                        const types=[];
+                        globalThis.fetch = async (url,init) => { assert.equal(String(url),endpoint); assert.equal(init.headers['Content-Encoding'],'aes128gcm'); const msg=decrypt(init.body);types.push(msg.type); if(msg.type==='call') {assert.equal(init.headers.Urgency,'high');assert.ok(Number(init.headers.TTL)<=45);} deliveries++; return new Response(null,{status:201}); };
+                        await pushJobs(app.db);
+                        assert.equal(deliveries,1);assert.deepEqual(types,['call']);
+                        await api('testPush',{endpoint},owner.cookie,409);
+                        const result=await api('testPush',{endpoint},mod.cookie);assert.equal(result.data.providerStatus,201);assert.equal(result.data.ok,true);
+                        await app.db.query("INSERT INTO notices(recipient,actor,kind,ref) VALUES($1,$2,'message',$3)",[mod.id,admin.id,pending]);
+                        await pushJobs(app.db); assert.deepEqual(types,['call','test','activity']);
+                    } finally {
+                        globalThis.fetch=oldFetch;
+                        for (const [k,v] of Object.entries(old)) { if(v===undefined) delete process.env[k]; else process.env[k]=v; }
+                        await app.db.query('DELETE FROM push_subscriptions WHERE endpoint=$1',[endpoint]);
+                    }
+                    await api('signal', { room: pending, type: 'accept' }, admin.cookie, 409);
+                    await api('signal', { room: pending, type: 'accept' }, mod.cookie);
+                    assert.equal(await getCall(mod.cookie), null);
+                    await api('signal', { room: pending, type: 'accept' }, mod.cookie, 409);
+                    await api('roomEdit', { room: pending, muted: true }, mod.cookie);
+                    await api('signal', { room: pending, type: 'ring' }, admin.cookie);
+                    assert.equal((await getCall(mod.cookie)).notify, false);
+                    await api('signal', { room: pending, type: 'hangup' }, admin.cookie);
+                    assert.equal(await getCall(mod.cookie), null);
+                    await api('roomEdit', { room: pending, muted: false }, mod.cookie);
+                    await api('signal', { room: pending, type: 'ring' }, admin.cookie);
+                    await app.db.query("UPDATE incoming_calls SET expires=now()-interval '1 second' WHERE room=$1", [pending]);
+                    assert.equal(await getCall(mod.cookie), null);
+                    await api('signal', { room: pending, type: 'accept' }, mod.cookie, 409);
+                });
+                const good = (await api('callIce', { room: pending }, admin.cookie)).data;
+                assert.equal(good.maxSeconds, 1500);
+                assert.deepEqual(good.iceServers[0].urls, ['stun:stun.cloudflare.com:3478']);
+                assert.equal(good.iceServers[1].credential, 'temporary-credential');
+                assert.ok(!JSON.stringify(good).includes('mock-server-secret'));
+                providerError = true;
+                await api('callIce', { room: pending }, admin.cookie, 503);
+                providerError = false;
+                await api('callIce', { room: pending }, admin.cookie, 429);
+                await api('callIce', { room: pending }, mod.cookie);
+                await api('callIce', { room: pending }, mod.cookie, 429);
+                assert.equal(issued, 3);
+                process.env.VYRA_CALLS_ENABLED = 'false';
+                await api('callIce', { room: pending }, mod.cookie, 503);
+                await api('signal', { room: pending, type: 'ring' }, mod.cookie, 503);
+            } finally {
+                for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+                providerError = false;
+            }
+        });
         await api('message', { room: pending, body: 'Hello' }, admin.cookie);
         assert.equal((await api('messages', { room: pending }, mod.cookie)).data.messages[0].body, 'Hello');
         const qr = await fetch(base + '/qr/' + owner.id, { headers: { Cookie: owner.cookie } });
