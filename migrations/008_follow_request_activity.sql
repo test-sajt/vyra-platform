@@ -1,0 +1,3 @@
+-- Reconcile old activity while preserving follow relationships and history.
+UPDATE notices n SET kind=CASE WHEN EXISTS(SELECT 1 FROM follows f WHERE f.actor=n.actor AND f.target=n.recipient AND f.accepted) THEN 'follow_request_accepted' ELSE 'follow_request_closed' END,seen=true WHERE n.kind='follow_request' AND NOT EXISTS(SELECT 1 FROM follows f WHERE f.actor=n.actor AND f.target=n.recipient AND NOT f.accepted);
+UPDATE notices n SET kind='follow_request_closed',seen=true WHERE n.kind='follow_request' AND EXISTS(SELECT 1 FROM notices newer WHERE newer.kind='follow_request' AND newer.actor=n.actor AND newer.recipient=n.recipient AND newer.id>n.id);

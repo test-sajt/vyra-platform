@@ -472,7 +472,7 @@ document.addEventListener('input', ev => {
         }
     }, 260);
 });
-const noticeLabels = () => ({ login: t('New sign-in', 'Nova prijava'), verified: t('Your account has been verified by VYRA.', 'VYRA je verifikovala tvoj nalog.'), like: t('liked your post', 'se sviđa tvoja objava'), comment: t('commented on your post', 'komentariše tvoju objavu'), reply: t('replied to your comment', 'odgovara na tvoj komentar'), comment_like: t('liked your comment', 'se sviđa tvoj komentar'), follow: t('followed you', 'te prati'), follow_request: t('requested to follow you', 'želi da te prati'), accepted: t('accepted your follow request', 'prihvata tvoj zahtev'), message_request: t('sent a message request', 'šalje zahtev za poruke'), message: t('sent a message', 'šalje poruku'), call_ring: t('called you', 'te je pozvao/la'), tag: t('tagged you', 'te označava'), mention: t('mentioned you', 'te pominje'), story_like: t('liked your story', 'se sviđa tvoja priča'), collaboration: t('invited you to collaborate', 'poziva te na saradnju'), warning: t('Account warning', 'Upozorenje naloga'), announcement: t('VYRA announcement', 'VYRA obaveštenje') });
+const noticeLabels = () => ({ login: t('New sign-in', 'Nova prijava'), verified: t('Your account has been verified by VYRA.', 'VYRA je verifikovala tvoj nalog.'), like: t('liked your post', 'se sviđa tvoja objava'), comment: t('commented on your post', 'komentariše tvoju objavu'), reply: t('replied to your comment', 'odgovara na tvoj komentar'), comment_like: t('liked your comment', 'se sviđa tvoj komentar'), follow: t('followed you', 'te prati'), follow_request: t('requested to follow you', 'želi da te prati'), follow_request_accepted:t('· Follow request accepted','· Zahtev za praćenje prihvaćen'), follow_request_closed:t('· Follow request closed','· Zahtev za praćenje zatvoren'), accepted: t('accepted your follow request', 'prihvata tvoj zahtev'), message_request: t('sent a message request', 'šalje zahtev za poruke'), message: t('sent a message', 'šalje poruku'), call_ring: t('called you', 'te je pozvao/la'), tag: t('tagged you', 'te označava'), mention: t('mentioned you', 'te pominje'), story_like: t('liked your story', 'se sviđa tvoja priča'), collaboration: t('invited you to collaborate', 'poziva te na saradnju'), warning: t('Account warning', 'Upozorenje naloga'), announcement: t('VYRA announcement', 'VYRA obaveštenje') });
 async function notifications() {
     const data = await api('notices', {});
     const grouped = new Map();
@@ -493,8 +493,8 @@ actions.markRead = async () => {
     toast(t('All activity marked as read.', 'Sve aktivnosti označene su kao pročitane.'));
 };
 actions.requestAction = async (el) => {
-    await api('relation', { target: el.dataset.id, kind: el.dataset.kind });
-    el.parentElement.textContent = t('Request reviewed.', 'Zahtev je obrađen.');
+    const controls=el.parentElement,buttons=[...controls.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);
+    try{await api('relation',{target:el.dataset.id,kind:el.dataset.kind});if(controls.isConnected)controls.textContent=el.dataset.kind==='accept'?t('Request accepted.','Zahtev prihvaćen.'):t('Request removed.','Zahtev uklonjen.');counts().catch(()=>{});if(state.page==='notifications')await state.render();}catch(err){buttons.forEach(b=>b.disabled=false);throw err;}
 };
 async function reels() {
     const list = await api('feed', { mode: 'reels' });

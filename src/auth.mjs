@@ -29,6 +29,9 @@ export async function sendToken(d, id, email, purpose) {
     const href = origin + '/#' + purpose + '=' + raw;
     await d.query('INSERT INTO delivery(id,recipient,subject,html) VALUES($1,$2,$3,$4)', [uuid(), email, 'VYRA · ' + label, '<h1>VYRA</h1><p>' + label + ' within 30 minutes.</p><a href="' + esc(href) + '">' + label + '</a>']);
 }
+async function signedInProfile(d,id) {
+    return one(d,"SELECT p.*,coalesce(r.role,'user') role,coalesce(v.verified,false) verified FROM profiles p LEFT JOIN user_roles r ON r.uid=p.id LEFT JOIN account_verifications v ON v.uid=p.id WHERE p.id=$1 AND p.active AND NOT p.suspended",[id]);
+}
 export async function auth(action, c) {
     const { d, b, res, ip, device } = c;
     if (action === 'signup') {
@@ -50,7 +53,7 @@ export async function auth(action, c) {
             fail(403, 'Confirm your email before signing in.');
         await d.query('UPDATE profiles SET active=true WHERE id=$1', [item.id]);
         await issue(d, res, item.id, device);
-        return { ok: true };
+        return { ok: true, me: await signedInProfile(d,item.id) };
     }
     if (action === 'recover' || action === 'resend') {
         if (hosted)
@@ -110,7 +113,7 @@ export async function auth(action, c) {
         if (factor)
             await d.query('DELETE FROM sessions WHERE uid=$1 AND assurance<2', [u.id]);
         await issue(d, res, u.id, device, factor ? 2 : 1);
-        return { ok: true };
+        return { ok: true, me: await signedInProfile(d,u.id) };
     }
     if (action === 'logout') {
         await d.query('DELETE FROM sessions WHERE digest=$1', [c.session]);

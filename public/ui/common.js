@@ -19,7 +19,9 @@ export function person(a, tail = '') {
     return '<div class="person">' + avatar(a) + '<div class="grow">' + accountName(a) + '<small>@' + e(a.username) + '</small></div>' + tail + '</div>';
 }
 export async function api(path, body) {
-    const r = await fetch('/api/' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const init = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    if (['bootstrap','signin','exchange'].includes(path) && typeof AbortSignal.timeout==='function') init.signal=AbortSignal.timeout(30000);
+    let r; try {r=await fetch('/api/'+path,init);} catch(err){if(err.name==='TimeoutError')throw Error(t('Connection is taking too long. Try again.','Veza predugo traje. Pokušaj ponovo.'));throw err;}
     let data;
     try {
         data = await r.json();
@@ -89,12 +91,13 @@ export function settings() {
     document.documentElement.dataset.motion = state.me?.settings?.motion || 'system';
     document.documentElement.lang = state.lang;
 }
-export async function refresh() {
-    Object.assign(state, await api('bootstrap'));
+export function applyBootstrap(data) {
+    Object.assign(state, data);
     if (state.me?.settings?.language)
         state.lang = state.me.settings.language;
     settings();
 }
+export async function refresh() { applyBootstrap(await api('bootstrap')); }
 export async function go(hash) {
     if (location.hash === '#' + hash)
         await state.render();

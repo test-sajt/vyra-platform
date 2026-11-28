@@ -1,5 +1,5 @@
 import './ringtone.js';
-import { root, state, t, e, ico, brand, actions, forms, field, check, form, button, modal, close, toast, api, refresh, go } from './common.js';
+import { root, state, t, e, ico, brand, actions, forms, field, check, form, button, modal, close, toast, api, refresh, applyBootstrap, go } from './common.js';
 const nav = () => '<header class="mast">' + brand() + '<nav><a href="#about">' + t('About us', 'O nama') + '</a>' + button('lang', ico('globe') + (state.lang === 'en' ? 'EN' : 'SR'), '', 'lang') + '</nav></header>';
 const foot = () => '<footer class="foot"><span>VYRA</span><nav><a href="#privacy">' + t('Privacy', 'Privatnost') + '</a><a href="#terms">' + t('Terms', 'Uslovi') + '</a><a href="#help">' + t('Help', 'Pomoć') + '</a></nav></footer>';
 const art = (enter = true) => '<div class="art"><picture><source media="(orientation: portrait) and (max-width: 1100px)" srcset="/brand/vyra-mobile.webp"><img src="/brand/vyra-desktop.webp" fetchpriority="high" alt="' + t('VYRA leadership and open development team positions', 'VYRA rukovodstvo i otvorene pozicije u razvojnom timu') + '"></picture>' + (enter ? '<a class="enter" href="#' + (state.me ? 'home' : 'auth') + '">ENTER VYRA <span>→</span></a>' : '') + '</div>';
@@ -15,54 +15,52 @@ forms.apply = async (b) => {
 };
 const uname = () => field('username', t('Username', 'Korisničko ime'), 'text', { attrs: 'pattern="[a-zA-Z0-9_]{3,30}" maxlength="30" autocomplete="username"' });
 const age = () => field('age', t('Age group', 'Starosna grupa'), 'text', { options: [['', t('Select age group', 'Izaberi starosnu grupu')], ['13-17', '13–17'], ['18+', '18+']] });
-let client;
+let client, providerPending, authBusy=false;
 export async function provider() {
-    if (!state.hosted)
-        return null;
-    if (!client) {
-        if (!window.supabase) {
-            await new Promise((ok, no) => {
-                const s = document.createElement('script');
-                s.src = '/ui/supabase.js';
-                s.onload = ok;
-                s.onerror = no;
-                document.head.append(s);
-            });
-        }
-        client = window.supabase.createClient(state.hosted.url, state.hosted.key, { auth: { flowType: 'pkce' } });
-    }
-    return client;
+    if (!state.hosted) return null;
+    if (client) return client;
+    if (!providerPending) providerPending=(async()=>{
+        if (!window.supabase) await new Promise((ok,no)=>{const s=document.createElement('script');s.src='/ui/supabase.js';s.onload=ok;s.onerror=()=>no(Error(t('Unable to load sign-in.','Prijava nije dostupna.')));document.head.append(s);});
+        client=window.supabase.createClient(state.hosted.url,state.hosted.key,{auth:{flowType:'pkce'}});return client;
+    })().finally(()=>{providerPending=null;});
+    return providerPending;
 }
 const checkResult = r => {
     if (r.error)
         throw r.error;
     return r.data;
 };
-async function exchange(b = {}) {
-    const s = await provider();
-    const { session } = checkResult(await s.auth.getSession());
-    if (!session)
-        return false;
-    const r = await api('exchange', { access: session.access_token, ...b });
-    if (r.mfa) {
-        modal(t('Two-factor sign-in', 'Dvofaktorska prijava'), form('signInMFA', field('code', t('Authenticator code', 'Kod autentifikatora'), 'text', { attrs: 'pattern="[0-9]{6}" inputmode="numeric"' }) + '<input type="hidden" name="factor" value="' + e(r.factor) + '">', t('Confirm', 'Potvrdi')));
-        return true;
+function bootMessage(title,detail='',retry=false) {
+    root.innerHTML='<main class="boot-screen" role="status" aria-live="polite"><img src="/brand/vyra-icon.webp" alt="VYRA"><strong>VYRA</strong>'+(retry?'':'<span class="boot-loader" aria-hidden="true"></span>')+'<p>'+e(title)+'</p>'+(detail?'<p>'+e(detail)+'</p>':'')+(retry?button('reconnect',t('Try again','Pokušaj ponovo'),'','primary')+'<a class="btn" href="/#auth">'+t('Sign in','Prijava')+'</a>':'')+'</main>';
+}
+async function finishLogin(r) {
+    if (r.me) applyBootstrap({me:r.me}); else await refresh();
+    if (!state.me) throw Error(t('Sign-in session could not be established. Try again.','Sesija nije uspostavljena. Pokušaj ponovo.'));
+    history.replaceState(null,'','/#home'); await safeRender();
+}
+async function exchange(b={},knownSession=null) {
+    const s=await provider();
+    const session=knownSession || checkResult(await s.auth.getSession()).session;
+    if (!session) throw Error(t('Sign-in session expired. Sign in again.','Sesija prijave je istekla. Prijavi se ponovo.'));
+    const r=await api('exchange',{access:session.access_token,...b});
+    if(r.mfa){
+        history.replaceState(null,'','/#auth');root.innerHTML=authPage('auth');
+        modal(t('Two-factor sign-in','Dvofaktorska prijava'),form('signInMFA',field('code',t('Authenticator code','Kod autentifikatora'),'text',{attrs:'pattern="[0-9]{6}" inputmode="numeric"'})+'<input type="hidden" name="factor" value="'+e(r.factor)+'">',t('Confirm','Potvrdi')));return;
     }
-    if (r.onboard) {
-        await go('onboard');
-        return true;
-    }
-    await refresh();
-    await go('home');
-    return true;
+    if(r.onboard){history.replaceState(null,'','/#onboard');await safeRender();return;}
+    await finishLogin(r);
 }
 function authPage(mode) {
     const signup = mode === 'register', recover = mode === 'recover', onboard = mode === 'onboard', reset = mode === 'reset';
     const title = signup ? t('Create your account', 'Otvori nalog') : recover ? t('Recover your account', 'Oporavak naloga') : onboard ? t('Choose your profile', 'Napravi svoj profil') : reset ? t('Set a new password', 'Nova lozinka') : t('Welcome back.', 'Dobro došao/la.');
     return nav() + '<main class="auth panel stack"><img class="brand-icon" src="/brand/vyra-icon.webp" alt="VYRA"><div class="stack"><h1>' + title + '</h1><p class="muted">' + t('Your world. Your moments.', 'Tvoj svet. Tvoji trenuci.') + '</p></div>' + (!recover && !onboard && !reset ? '<div class="seg"><a class="btn ' + (!signup ? 'selected' : '') + '" href="#auth">' + t('Sign in', 'Prijava') + '</a><a class="btn ' + (signup ? 'selected' : '') + '" href="#register">' + t('Register', 'Registracija') + '</a></div>' : '') + form(mode, (signup || onboard ? uname() + age() : '') + (!onboard && !reset ? field('email', t('Email address', 'Imejl adresa'), 'email', { attrs: 'autocomplete="email"' }) : '') + (!onboard && !recover ? field('password', t('Password', 'Lozinka'), 'password', { attrs: 'minlength="' + (signup || reset ? '12' : '1') + '" maxlength="128" autocomplete="' + (signup || reset ? 'new-password' : 'current-password') + '"' }) : '') + (signup ? check('terms', t('I am at least 13 and agree to the community guidelines and terms.', 'Imam najmanje 13 godina i prihvatam smernice i uslove korišćenja.'), false, true) : ''), recover ? t('Send recovery link', 'Pošalji link za oporavak') : signup ? t('Create account', 'Otvori nalog') : reset ? t('Save password', 'Sačuvaj lozinku') : onboard ? t('Continue', 'Nastavi') : t('Sign in', 'Prijavi se')) + (!signup && !recover && !onboard && !reset ? '<a class="subtle" href="#recover">' + t('Forgot password?', 'Zaboravljena lozinka?') + '</a>' : '') + (state.hosted && !recover && !onboard && !reset ? button('google', t('Continue with Google', 'Nastavi preko Google naloga')) : '') + '<a class="subtle" href="#welcome">← ' + t('Back to VYRA', 'Nazad na VYRA') + '</a></main>' + foot();
 }
-actions.google = async () => {
-    checkResult(await (await provider()).auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + '/?auth=return' } }));
+actions.google = async (el) => {
+    if(authBusy)throw Error(t('Sign-in is already in progress.','Prijava je već u toku.'));
+    authBusy=true;
+    const label=el.textContent;el.disabled=true;el.setAttribute('aria-busy','true');el.textContent=t('Connecting to Google…','Povezivanje sa Google nalogom…');
+    try {checkResult(await (await provider()).auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+'/?auth=return'}}));}
+    catch(err){authBusy=false;el.disabled=false;el.removeAttribute('aria-busy');el.textContent=label;throw err;}
 };
 forms.signInMFA = async (b) => {
     const r = await (await provider()).auth.mfa.challengeAndVerify({ factorId: b.factor, code: b.code });
@@ -71,23 +69,20 @@ forms.signInMFA = async (b) => {
     close();
     await exchange();
 };
-forms.onboard = exchange;
+forms.onboard = b => exchange(b);
 forms.auth = async (b) => {
-    if (state.hosted) {
-        checkResult(await (await provider()).auth.signInWithPassword(b));
-        await exchange();
-    }
-    else {
-        await api('signin', b);
-        await refresh();
-        await go('home');
-    }
+    if(authBusy)throw Error(t('Sign-in is already in progress.','Prijava je već u toku.'));
+    authBusy=true;
+    try {
+        if(state.hosted){const r=checkResult(await (await provider()).auth.signInWithPassword(b));await exchange({},r.session);}
+        else await finishLogin(await api('signin',b));
+    } finally {authBusy=false;}
 };
 forms.register = async (b) => {
     if (state.hosted) {
         const r = checkResult(await (await provider()).auth.signUp({ email: b.email, password: b.password, options: { emailRedirectTo: location.origin + '/?auth=return' } }));
         if (r.session)
-            return exchange(b);
+            return exchange(b,r.session);
     }
     else
         await api('signup', b);
@@ -136,8 +131,9 @@ async function render() {
     const version = ++state.version;
     close();
     let hash = decodeURIComponent(location.hash.slice(1)), [page, arg] = hash.split('/');
-    if (!page)
-        page = state.me ? 'home' : 'welcome';
+    if (!page) page=state.me?'home':'welcome';
+    if(state.me && ['auth','register'].includes(page)){page='home';history.replaceState(null,'','/#home');}
+    if(state.me && page==='home' && !location.hash) history.replaceState(null,'','/#home');
     state.page = page;
     state.arg = arg;
     document.title = 'VYRA · ' + (page === 'welcome' ? 'Your world. Your moments.' : page[0].toUpperCase() + page.slice(1));
@@ -153,7 +149,7 @@ async function render() {
         page = 'reset';
     }
     if (page === 'welcome') {
-        root.innerHTML = nav() + '<main class="landing">' + art() + careers() + '</main>' + foot();
+        root.innerHTML = nav() + '<main class="landing">' + art() + '<p class="enter-hint">'+t('Tap ENTER VYRA to continue','Dodirni ENTER VYRA za ulazak')+'</p>' + careers() + '</main>' + foot();
         return;
     }
     if (page === 'about') {
@@ -169,7 +165,7 @@ async function render() {
         root.innerHTML = authPage(['auth', 'register', 'recover', 'onboard', 'reset'].includes(page) ? page : 'auth');
         return;
     }
-    const app = await import('./social.js');
+    const app = await appReady;
     if (version === state.version)
         await app.display(page, arg, version);
 }
@@ -183,24 +179,24 @@ async function safeRender() {
     }
 }
 actions.retry = safeRender;
-window.addEventListener('hashchange', safeRender);
+let booting=true;
+window.addEventListener('hashchange',()=>{if(!booting)safeRender();});
+actions.reconnect=()=>location.reload();
+const appReady=import('./social.js');appReady.catch(()=>{});
+let slow;
 try {
+    bootMessage(t('Opening VYRA…','Otvaranje VYRA…'));
+    slow=setTimeout(()=>{if(booting && root.querySelector('.boot-screen'))bootMessage(t('Connecting to VYRA…','Povezivanje sa VYRA…'),t('The server may be waking up.','Server se možda pokreće.'));},3500);
     await refresh();
-    const ret = new URLSearchParams(location.search).get('auth');
-    if (ret && state.hosted) {
-        const p = await provider();
-        await p.auth.getSession();
-        history.replaceState(null, '', '/' + (ret === 'recovery' ? '#reset' : ''));
-        if (ret !== 'recovery')
-            await exchange();
-    }
-    await safeRender();
-}
-catch (err) {
-    toast(err.message);
-    root.insertAdjacentHTML('beforeend', button('reconnect', t('Reconnect', 'Poveži se ponovo')));
-}
-actions.reconnect = () => location.reload();
+    const ret=new URLSearchParams(location.search).get('auth');
+    if(ret && state.hosted){
+        clearTimeout(slow);bootMessage(t('Completing secure sign-in…','Završavanje bezbedne prijave…'));
+        const p=await provider();const session=checkResult(await p.auth.getSession()).session;
+        if(!session)throw Error(t('Sign-in session expired. Sign in again.','Sesija prijave je istekla. Prijavi se ponovo.'));
+        if(ret==='recovery'){history.replaceState(null,'','/#reset');await safeRender();}else await exchange({},session);
+    }else await safeRender();
+}catch(err){bootMessage(t('Unable to connect to VYRA','Veza sa VYRA nije dostupna'),err.message,true);}
+finally{booting=false;clearTimeout(slow);}
 if ('serviceWorker' in navigator)
     navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).then(reg=>reg.update()).catch(() => {
     });

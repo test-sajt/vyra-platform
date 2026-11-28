@@ -40,8 +40,10 @@ test('VYRA multi-account HTTP and database acceptance', async (t) => {
         const raw = row.html.match(/#confirm=([^"]+)/)[1];
         await api('signin', { email, password: pass }, '', 403);
         await api('confirm', { token: raw });
-        const { cookie } = await api('signin', { email, password: pass });
+        const { cookie, data: login } = await api('signin', { email, password: pass });
         const { data } = await api('profile', {}, cookie);
+        assert.equal(login.me.id,data.account.id);
+        assert.ok(!('hash' in login.me));
         return { id: data.account.id, cookie, email, name };
     };
     const users = [];
@@ -97,6 +99,30 @@ test('VYRA multi-account HTTP and database acceptance', async (t) => {
         assert.equal((await api('comments', { post }, b.cookie)).data.length, 2);
         assert.equal((await api('feed', { mode: 'following' }, b.cookie)).data[0].likes, 1);
         await api('postEdit', { post, caption: 'Unauthorized' }, b.cookie, 403);
+    });
+    await t.test('follow request resolution persists, stale history repaired, re-request is actionable', async () => {
+        const incoming = async () => (await api('notices',{},a.cookie)).data.filter(n=>n.account?.id===admin.id);
+        await api('follow',{target:a.id,state:true},admin.cookie);
+        assert.equal((await incoming()).filter(n=>n.kind==='follow_request').length,1);
+        await api('relation',{target:admin.id,kind:'accept'},a.cookie);
+        await api('relation',{target:admin.id,kind:'accept'},a.cookie);
+        assert.equal((await incoming()).filter(n=>n.kind==='follow_request').length,0);
+        assert.ok((await incoming()).some(n=>n.kind==='follow_request_accepted' && n.seen));
+        assert.equal((await api('people',{group:'requests'},a.cookie)).data.filter(n=>n.account.id===admin.id).length,0);
+        assert.equal((await api('notices',{},admin.cookie)).data.filter(n=>n.kind==='accepted' && n.account?.id===a.id).length,1);
+        // An old notice from before this release cannot become a pending request again.
+        await app.db.query("INSERT INTO notices(recipient,actor,kind) VALUES($1,$2,'follow_request')",[a.id,admin.id]);
+        assert.equal((await incoming()).filter(n=>n.kind==='follow_request').length,0);
+        await app.db.exec(await readFile(new URL('../migrations/008_follow_request_activity.sql',import.meta.url),'utf8'));
+        assert.equal((await one(app.db,"SELECT count(*) qty FROM notices WHERE recipient=$1 AND actor=$2 AND kind='follow_request'",[a.id,admin.id])).qty,0);
+        await api('follow',{target:a.id,state:false},admin.cookie);
+        await api('follow',{target:a.id,state:true},admin.cookie);
+        assert.equal((await incoming()).filter(n=>n.kind==='follow_request').length,1);
+        await api('relation',{target:admin.id,kind:'remove'},a.cookie);
+        assert.equal((await incoming()).filter(n=>n.kind==='follow_request').length,0);
+        await api('follow',{target:a.id,state:true},admin.cookie);
+        await api('follow',{target:a.id,state:false},admin.cookie);
+        assert.equal((await incoming()).filter(n=>n.kind==='follow_request').length,0);
     });
     await t.test('stories expire and highlights preserve authorized access', async () => {
         const s = (await api('publish', { kind: 'story', caption: 'Choose a color', prompt: 'Color?', options: ['Blue', 'Pink'] }, a.cookie)).data.id;

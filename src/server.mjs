@@ -227,7 +227,8 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                     return json(res, { call: result });
                 }
                 if (action === 'bootstrap' && method === 'GET') {
-                    return json(res, { me: ctx.me, gifs: Boolean(process.env.GIPHY_API_KEY), vapid: pushReady() ? process.env.VAPID_PUBLIC_KEY : null, positions: await config(db, 'positions', roles), allPositions: roles, about: await config(db, 'about', {}), hosted: hosted ? { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_PUBLISHABLE_KEY } : null, callsEnabled: callsEnabled(), maintenance: await config(db, 'maintenance', false) });
+                    const values = Object.fromEntries((await rows(db, "SELECT key,value FROM config WHERE key IN ('positions','about','maintenance')")).map(r=>[r.key,r.value]));
+                    return json(res, { me: ctx.me, gifs: Boolean(process.env.GIPHY_API_KEY), vapid: pushReady() ? process.env.VAPID_PUBLIC_KEY : null, positions: values.positions ?? roles, allPositions: roles, about: values.about ?? {}, hosted: hosted ? { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_PUBLISHABLE_KEY } : null, callsEnabled: callsEnabled(), maintenance: values.maintenance ?? false });
                 }
                 if (method !== 'POST')
                     fail(405, 'Use POST.');

@@ -67,8 +67,10 @@ export async function social(action, c) {
         }
         const a = await account(d, id, target);
         if (action === 'follow') {
-            if (b.state === false)
-                await d.query('DELETE FROM follows WHERE actor=$1 AND target=$2', [id, target]);
+            if (b.state === false) {
+                await d.query('DELETE FROM follows WHERE actor=$1 AND target=$2',[id,target]);
+                await d.query("UPDATE notices SET kind='follow_request_closed',seen=true WHERE recipient=$1 AND actor=$2 AND kind='follow_request'",[target,id]);
+            }
             else {
                 const row = await one(d, 'INSERT INTO follows(actor,target,accepted) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING accepted', [id, target, !a.private]);
                 if (row)
@@ -79,19 +81,24 @@ export async function social(action, c) {
         const k = choice(b.kind, ['accept', 'remove', 'block', 'mute', 'restrict', 'close', 'favorite']);
         if (k === 'accept') {
             const r = await one(d, 'UPDATE follows SET accepted=true WHERE actor=$1 AND target=$2 AND NOT accepted RETURNING actor', [target, id]);
-            if (r)
-                await notify(d, target, id, 'accepted');
+            if(r) await notify(d,target,id,'accepted');
+            const current=r || await one(d,'SELECT actor FROM follows WHERE actor=$1 AND target=$2 AND accepted',[target,id]);
+            await d.query("UPDATE notices SET kind=$3,seen=true WHERE recipient=$1 AND actor=$2 AND kind='follow_request'",[id,target,current?'follow_request_accepted':'follow_request_closed']);
         }
-        else if (k === 'remove')
-            await d.query('DELETE FROM follows WHERE actor=$1 AND target=$2', [target, id]);
+        else if(k==='remove'){
+            await d.query('DELETE FROM follows WHERE actor=$1 AND target=$2',[target,id]);
+            await d.query("UPDATE notices SET kind='follow_request_closed',seen=true WHERE recipient=$1 AND actor=$2 AND kind='follow_request'",[id,target]);
+        }
         else if (k === 'favorite')
             await d.query('UPDATE follows SET favorite=$3 WHERE actor=$1 AND target=$2 AND accepted', [id, target, b.state === true]);
         else if (b.state === false)
             await d.query('DELETE FROM boundaries WHERE actor=$1 AND target=$2 AND kind=$3', [id, target, k]);
         else {
             await d.query('INSERT INTO boundaries VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [id, target, k]);
-            if (k === 'block')
-                await d.query('DELETE FROM follows WHERE (actor=$1 AND target=$2) OR (actor=$2 AND target=$1)', [id, target]);
+            if(k==='block'){
+                await d.query('DELETE FROM follows WHERE (actor=$1 AND target=$2) OR (actor=$2 AND target=$1)',[id,target]);
+                await d.query("UPDATE notices SET kind='follow_request_closed',seen=true WHERE kind='follow_request' AND ((recipient=$1 AND actor=$2) OR (recipient=$2 AND actor=$1))",[id,target]);
+            }
         }
         return { ok: true };
     }
@@ -230,7 +237,7 @@ export async function social(action, c) {
         return { ok: true };
     }
     if (action === 'notices')
-        return rows(d, `SELECT n.id,n.kind,n.ref,n.seen,n.created,CASE WHEN p.id IS NOT NULL THEN ${brief} END account FROM notices n LEFT JOIN profiles p ON p.id=n.actor WHERE n.recipient=$1 AND (p.id IS NULL OR (p.active AND NOT p.suspended AND NOT blocked($1,p.id))) ORDER BY n.id DESC LIMIT 100`, [id]);
+        return rows(d, `SELECT n.id,CASE WHEN n.kind='follow_request' AND NOT EXISTS(SELECT 1 FROM follows f WHERE f.actor=n.actor AND f.target=n.recipient AND NOT f.accepted) THEN CASE WHEN EXISTS(SELECT 1 FROM follows f WHERE f.actor=n.actor AND f.target=n.recipient AND f.accepted) THEN 'follow_request_accepted' ELSE 'follow_request_closed' END ELSE n.kind END kind,n.ref,n.seen,n.created,CASE WHEN p.id IS NOT NULL THEN ${brief} END account FROM notices n LEFT JOIN profiles p ON p.id=n.actor WHERE n.recipient=$1 AND (p.id IS NULL OR (p.active AND NOT p.suspended AND NOT blocked($1,p.id))) ORDER BY n.id DESC LIMIT 100`, [id]);
     if (action === 'readNotices') {
         await d.query('UPDATE notices SET seen=true WHERE recipient=$1', [id]);
         return { ok: true };

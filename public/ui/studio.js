@@ -49,24 +49,74 @@ export function mount() {
     });
 }
 actions.camera = () => document.querySelector('#cameraFile').click();
-async function edited(file, b) {
-    if (!file.type.startsWith('image/'))
-        return file;
-    const im = await createImageBitmap(file);
+// Android browsers may reject a camera/gallery File in createImageBitmap even
+// when the same image can be decoded by an ordinary HTML image element.
+async function decodePhoto(file) {
+    const fromImage = blob => new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(blob), im = new Image();
+        const release = () => URL.revokeObjectURL(url);
+        im.onload = () => {
+            if (!im.naturalWidth || !im.naturalHeight) {
+                release(); reject(new Error('Empty image')); return;
+            }
+            resolve({ im, width: im.naturalWidth, height: im.naturalHeight, release });
+        };
+        im.onerror = () => { release(); reject(new Error('Image load failed')); };
+        im.src = url;
+    });
+    // HTMLImageElement first: matches the decoder used by gallery previews.
+    try { return await fromImage(file); } catch {}
+    // Re-read bytes into an independent Blob, for mobile content-provider Files.
+    let blob = file;
     try {
-        const rot = Number(b.rotate) || 0, swap = rot === 90 || rot === 270, w = swap ? im.height : im.width, h = swap ? im.width : im.height, aspect = Number(b.aspect) || w / h, cw = Math.min(w, h * aspect), ch = cw / aspect, scale = Math.min(1, 2048 / Math.max(cw, ch)), canvas = document.createElement('canvas');
+        const bytes = await file.arrayBuffer();
+        blob = new Blob([bytes], { type: file.type });
+        return await fromImage(blob);
+    } catch {}
+    if (typeof createImageBitmap === 'function') {
+        try {
+            const im = await createImageBitmap(blob);
+            return { im, width: im.width, height: im.height, release: () => im.close() };
+        } catch {}
+    }
+    throw Error(t('This photo could not be opened. Choose a readable JPEG, PNG or WebP image from your gallery.', 'Fotografija ne može da se učita. Izaberi ispravnu JPEG, PNG ili WebP sliku iz galerije.'));
+}
+async function edited(file, b) {
+    if (!file.type.startsWith('image/') && !(!file.type && /\.(jpe?g|png|webp)$/i.test(file.name || '')))
+        return file;
+    const decoded = await decodePhoto(file);
+    const { im, width, height } = decoded;
+    let canvas;
+    try {
+        const rot = [0, 90, 180, 270].includes(Number(b.rotate)) ? Number(b.rotate) : 0;
+        const swap = rot === 90 || rot === 270, w = swap ? height : width, h = swap ? width : height;
+        const requested = Number(b.aspect), aspect = requested > 0 && Number.isFinite(requested) ? requested : w / h;
+        const cw = Math.min(w, h * aspect), ch = cw / aspect, scale = Math.min(1, 2048 / Math.max(cw, ch));
+        canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(cw * scale));
         canvas.height = Math.max(1, Math.round(ch * scale));
         const ctx = canvas.getContext('2d');
+        if (!ctx) throw Error(t('Image processing is unavailable on this device.', 'Obrada slike nije dostupna na ovom uređaju.'));
         ctx.translate(canvas.width / 2, canvas.height / 2);
         ctx.scale(scale, scale);
         ctx.rotate(rot * Math.PI / 180);
-        ctx.filter = (b.filter === 'none' ? '' : b.filter + ' ') + 'brightness(' + b.brightness + '%) contrast(' + b.contrast + '%)';
-        ctx.drawImage(im, -im.width / 2, -im.height / 2);
-        return await new Promise((ok, no) => canvas.toBlob(v => v ? ok(v) : no(Error('Image processing failed')), 'image/webp', .92));
-    }
-    finally {
-        im.close();
+        const filter = ['grayscale(1)', 'sepia(.65)'].includes(b.filter) ? b.filter + ' ' : '';
+        const brightness = Math.min(150, Math.max(50, Number(b.brightness) || 100));
+        const contrast = Math.min(150, Math.max(50, Number(b.contrast) || 100));
+        ctx.filter = filter + 'brightness(' + brightness + '%) contrast(' + contrast + '%)';
+        ctx.drawImage(im, -width / 2, -height / 2);
+        // Re-encode instead of uploading raw originals (which may contain GPS/EXIF).
+        // Browsers without WebP encoding may return PNG; accept its actual MIME.
+        for (const type of ['image/webp', 'image/png']) {
+            const blob = await new Promise(resolve => {
+                try { canvas.toBlob(resolve, type, .92); } catch { resolve(null); }
+            });
+            if (blob && blob.size && blob.size <= 24 * 1024 * 1024 && ['image/webp', 'image/png', 'image/jpeg'].includes(blob.type)) return blob;
+        }
+        throw Error(t('Image export failed. Try a smaller photo.', 'Obrada fotografije nije uspela. Pokušaj sa manjom slikom.'));
+    } finally {
+        decoded.release();
+        if (canvas) { canvas.width = 1; canvas.height = 1; }
     }
 }
 async function payload(b) {
