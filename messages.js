@@ -1,4 +1,5 @@
 import { state, t, e, ico, ib, button, actions, forms, person, accountName, avatar, field, form, empty, modal, close, toast, api, upload, go, dlg } from './common.js';
+import { startRingtone, stopRingtone } from './ringtone.js';
 import { media } from './social.js';
 let current = null, reply = null, rec = null, recorded = null, chosen = new Set(), query = '', typingTime = 0;
 const other = r => r.people.filter(p => p.id !== state.me.id);
@@ -190,6 +191,7 @@ function clean() {
     const c = call;
     call = null;
     clearTimeout(c.timer);
+    stopRingtone();
     c.pc?.close();
     c.stream?.getTracks().forEach(x => x.stop());
     if (dlg.open && dlg.querySelector('[data-call]'))
@@ -212,6 +214,7 @@ actions.dial = async (el) => {
     try {
         await sendSignal('ring', { video: call.video });
         modal(t('Calling…', 'Pozivanje…'), '<div data-call>' + button('hangup', t('Cancel call', 'Otkaži poziv')) + '</div>');
+        startRingtone();
         call.timer = setTimeout(() => end().catch(() => {
         }), 45000);
     }
@@ -227,6 +230,7 @@ actions.pickup = async () => {
     try {
         const c = call;
         c.stage = 'connecting';
+        stopRingtone();
         await connectCall();
         if (call === c) await sendSignal('accept');
     }
@@ -273,6 +277,11 @@ async function connectCall() {
         }
     };
 }
+export async function checkIncoming() {
+    if (call || !state.me || state.callsEnabled === false) return;
+    const result = await api('incomingCall');
+    if (result.call && !call) await signal(result.call);
+}
 export async function signal(s) {
     try {
         if (s.type === 'ring') {
@@ -282,9 +291,13 @@ export async function signal(s) {
             const r = rs.find(x => x.id === s.room);
             if (!r || call || state.callsEnabled === false)
                 return;
-            call = { room: s.room, video: s.data.video === true, stage: 'incoming', candidates: [] };
+            // Revalidate after the asynchronous room lookup to avoid stale push invitations.
+            const live = (await api('incomingCall')).call;
+            if (call || !live || live.room !== s.room || live.from !== s.from) return;
+            call = { room: s.room, video: live.data.video === true, stage: 'incoming', candidates: [] };
             modal(t('Incoming call', 'Dolazni poziv'), '<div class="stack" data-call>' + e(title(r)) + '<p>' + (call.video ? t('Video call', 'Video poziv') : t('Audio call', 'Audio poziv')) + '</p>' + button('pickup', t('Accept', 'Prihvati'), '', 'primary') + button('hangup', t('Decline', 'Odbij')) + '</div>');
-            call.timer = setTimeout(clean, 45000);
+            if (!r.muted && state.me?.settings?.notices !== 'off') startRingtone();
+            call.timer = setTimeout(clean, Math.max(0, Math.min(45000, new Date(live.expires).getTime() - Date.now())));
             return;
         }
         if (!call || s.room !== call.room)
@@ -296,6 +309,7 @@ export async function signal(s) {
         if (s.type === 'accept' && call.stage === 'ringing') {
             const c = call;
             c.stage = 'connecting';
+            stopRingtone();
             await connectCall();
             if (call !== c) return;
             const offer = await c.pc.createOffer();

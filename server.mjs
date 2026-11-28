@@ -10,7 +10,7 @@ import { gifs } from './gifs.mjs';
 import { community } from './community.mjs';
 import { social } from './social.mjs';
 import { callsEnabled, credentialLimits, issueIceServers } from './turn.mjs';
-import { chat, streams, emit, callAccess } from './chat.mjs';
+import { chat, streams, emit, callAccess, incomingCall } from './chat.mjs';
 import { upload, allowedMedia, validateMedia } from './media.mjs';
 const root = fileURLToPath(new URL('../public/', import.meta.url)), brandNames = ['vyra-mobile', 'vyra-desktop', 'vyra-icon', 'vyra-verified'];
 const formats = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' };
@@ -217,6 +217,11 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
             if (path.startsWith('/api/')) {
                 const action = path.substring(5);
                 const ctx = await identity(db, req);
+                if (action === 'incomingCall' && method === 'GET') {
+                    if (!ctx.me) fail(401, 'Sign in to continue.');
+                    const result = await db.transaction(d => incomingCall(d,ctx.me.id));
+                    return json(res, { call: result });
+                }
                 if (action === 'bootstrap' && method === 'GET') {
                     return json(res, { me: ctx.me, gifs: Boolean(process.env.GIPHY_API_KEY), vapid: pushReady() ? process.env.VAPID_PUBLIC_KEY : null, positions: await config(db, 'positions', roles), allPositions: roles, about: await config(db, 'about', {}), hosted: hosted ? { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_PUBLISHABLE_KEY } : null, callsEnabled: callsEnabled(), maintenance: await config(db, 'maintenance', false) });
                 }

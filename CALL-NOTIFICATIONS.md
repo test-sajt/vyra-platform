@@ -1,0 +1,7 @@
+# Call notifications and ringtone update
+
+Upload the ZIP contents at the repository root, preserving directories. Migration 007 runs automatically on application startup. Keep existing environment variables, TURN credentials and Web Push subscriptions. No new credentials or packages are needed.
+
+Incoming rings are stored for 45 seconds and removed on acceptance, cancellation or rejection. The existing Web Push worker checks for pending notifications every 15 seconds and prioritizes live call invitations. The service worker checks the current authenticated invitation and opens/focuses VYRA on notification click. The custom in-page ringtone uses Web Audio; the browser may require a prior click or tap. The OS controls the notification sound outside the page. Push delivery and background operation are not guaranteed by the browser or hosting platform. Existing call quotas are unchanged.
+
+After deployment, reload both clients. Verify audio and video invitations in the foreground, when the recipient tab is closed, and when a call is cancelled or declined. Keep the caller open and click the recipient push within the ringing window. Confirm ringtone stops when the call ends. Test on the target mobile OS with push permission enabled and an active account session. The included automated tests cover pending invitations, access, mute, expiry, and a mocked VAPID delivery; physical device testing is still required.

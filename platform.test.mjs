@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { one, uuid } from '../src/core.mjs';
 import { jobs } from '../src/staff.mjs';
+import { pushJobs } from '../src/integrations.mjs';
+import { createECDH } from 'node:crypto';
 test('VYRA multi-account HTTP and database acceptance', async (t) => {
     const dir = await mkdtemp(join(tmpdir(), 'vyra-test-'));
     let issued = 0, providerError = false;
@@ -145,7 +147,7 @@ test('VYRA multi-account HTTP and database acceptance', async (t) => {
         await api('settings', { messages: 'requests' }, mod.cookie);
         const pending = (await api('openRoom', { members: [mod.id] }, admin.cookie)).data.id;
         await api('message', { room: pending, body: 'Hello' }, admin.cookie, 403);
-        await tt.test('Cloudflare TURN credentials are scoped to accepted private conversations', async () => {
+        await tt.test('Cloudflare TURN credentials are scoped to accepted private conversations', async (turnTest) => {
             const env = { CLOUDFLARE_TURN_KEY_ID: 'a'.repeat(32), CLOUDFLARE_TURN_API_TOKEN: 'mock-server-secret', TURN_USER_DAILY_LIMIT: '2', TURN_GLOBAL_DAILY_LIMIT: '3', VYRA_CALLS_ENABLED: 'true' };
             const prev = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
             Object.assign(process.env, env);
@@ -158,6 +160,53 @@ test('VYRA multi-account HTTP and database acceptance', async (t) => {
                 const boot = await (await fetch(base + '/api/bootstrap', { headers: { Cookie: admin.cookie } })).text();
                 assert.ok(!boot.includes('mock-server-secret') && !boot.includes('temporary-credential'));
                 await api('roomRequest', { room: pending, accept: true }, mod.cookie);
+                await turnTest.test('incoming call recovery, notification, mute, expiry and authorization', async () => {
+                    const getCall = async (cookie, status = 200) => {
+                        const response = await fetch(base + '/api/incomingCall', { headers: { Cookie: cookie } });
+                        assert.equal(response.status, status);
+                        return (await response.json()).call;
+                    };
+                    await getCall('', 401);
+                    await api('signal', { room: pending, type: 'ring', data: { video: true } }, admin.cookie);
+                    const incoming = await getCall(mod.cookie);
+                    assert.equal(incoming.room, pending);
+                    assert.equal(incoming.data.video, true);
+                    assert.equal(incoming.notify, true);
+                    assert.equal(await getCall(owner.cookie), null);
+                    assert.equal(await getCall(admin.cookie), null);
+                    assert.equal((await one(app.db, "SELECT count(*) qty FROM notices WHERE kind='call_ring' AND recipient=$1 AND ref=$2", [mod.id,pending])).qty, 1);
+                    const vapid = createECDH('prime256v1'); vapid.generateKeys();
+                    const vars = { VAPID_PUBLIC_KEY: vapid.getPublicKey().toString('base64url'), VAPID_PRIVATE_KEY: vapid.getPrivateKey().toString('base64url'), VAPID_SUBJECT: 'mailto:qa@example.test' };
+                    const old = Object.fromEntries(Object.keys(vars).map(k=>[k,process.env[k]]));
+                    const oldFetch = globalThis.fetch;
+                    const endpoint = 'https://fcm.googleapis.com/fcm/send/vyra-test';
+                    try {
+                        Object.assign(process.env, vars);
+                        await app.db.query('INSERT INTO push_subscriptions(actor,endpoint,subscription,last_notice) VALUES($1,$2,$3,0)', [mod.id,endpoint, { endpoint }]);
+                        let deliveries = 0;
+                        globalThis.fetch = async (url,init) => { assert.equal(String(url),endpoint); assert.equal(init.headers.Urgency,'high'); assert.equal(init.headers.TTL,'45'); deliveries++; return new Response(null,{status:201}); };
+                        await pushJobs(app.db);
+                        assert.equal(deliveries,1);
+                    } finally {
+                        globalThis.fetch=oldFetch;
+                        for (const [k,v] of Object.entries(old)) { if(v===undefined) delete process.env[k]; else process.env[k]=v; }
+                        await app.db.query('DELETE FROM push_subscriptions WHERE endpoint=$1',[endpoint]);
+                    }
+                    await api('signal', { room: pending, type: 'accept' }, admin.cookie, 409);
+                    await api('signal', { room: pending, type: 'accept' }, mod.cookie);
+                    assert.equal(await getCall(mod.cookie), null);
+                    await api('signal', { room: pending, type: 'accept' }, mod.cookie, 409);
+                    await api('roomEdit', { room: pending, muted: true }, mod.cookie);
+                    await api('signal', { room: pending, type: 'ring' }, admin.cookie);
+                    assert.equal((await getCall(mod.cookie)).notify, false);
+                    await api('signal', { room: pending, type: 'hangup' }, admin.cookie);
+                    assert.equal(await getCall(mod.cookie), null);
+                    await api('roomEdit', { room: pending, muted: false }, mod.cookie);
+                    await api('signal', { room: pending, type: 'ring' }, admin.cookie);
+                    await app.db.query("UPDATE incoming_calls SET expires=now()-interval '1 second' WHERE room=$1", [pending]);
+                    assert.equal(await getCall(mod.cookie), null);
+                    await api('signal', { room: pending, type: 'accept' }, mod.cookie, 409);
+                });
                 const good = (await api('callIce', { room: pending }, admin.cookie)).data;
                 assert.equal(good.maxSeconds, 1500);
                 assert.deepEqual(good.iceServers[0].urls, ['stun:stun.cloudflare.com:3478']);
