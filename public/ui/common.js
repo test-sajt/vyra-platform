@@ -20,7 +20,7 @@ export function person(a, tail = '') {
 }
 export async function api(path, body) {
     const init = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
-    if (['bootstrap','signin','exchange'].includes(path) && typeof AbortSignal.timeout==='function') init.signal=AbortSignal.timeout(30000);
+    if (['bootstrap','signin','exchange','callBudgetStatus','staff/turnBudget','callIce'].includes(path) && typeof AbortSignal.timeout==='function') init.signal=AbortSignal.timeout(30000);
     let r; try {r=await fetch('/api/'+path,init);} catch(err){if(err.name==='TimeoutError')throw Error(t('Connection is taking too long. Try again.','Veza predugo traje. Pokušaj ponovo.'));throw err;}
     let data;
     try {

@@ -9,7 +9,8 @@ import { staff, apply, jobs } from './staff.mjs';
 import { gifs } from './gifs.mjs';
 import { community } from './community.mjs';
 import { social } from './social.mjs';
-import { callsEnabled, credentialLimits, issueIceServers } from './turn.mjs';
+import { callsEnabled, credentialLimits } from './turn.mjs';
+import { createTurnBudget } from './turn-budget.mjs';
 import { chat, streams, emit, callAccess, incomingCall } from './chat.mjs';
 import { upload, allowedMedia, validateMedia } from './media.mjs';
 const root = fileURLToPath(new URL('../public/', import.meta.url)), brandNames = ['vyra-mobile', 'vyra-desktop', 'vyra-icon', 'vyra-verified'];
@@ -119,10 +120,15 @@ async function extras(action, c) {
         return one(d, "SELECT (SELECT count(*) FROM notices WHERE recipient=$1 AND NOT seen AND NOT blocked($1,actor)) unread,(SELECT count(*) FROM messages m JOIN members s ON s.room=m.room WHERE s.uid=$1 AND m.id>s.seen AND m.sender<>$1 AND NOT blocked($1,m.sender) AND NOT EXISTS(SELECT FROM members others WHERE others.room=s.room AND blocked($1,others.uid))) messages", [id]);
     }
 }
-export async function createApp({ dir = process.env.DATA_DIR || './data', worker = true, turnFetch = globalThis.fetch } = {}) {
+export async function createApp({ dir = process.env.DATA_DIR || './data', worker = true, turnFetch = globalThis.fetch, analyticsFetch = globalThis.fetch } = {}) {
     if (process.env.NODE_ENV === 'production' && (!hosted || !origin.startsWith('https://')))
         throw Error('Production requires Supabase Auth and an HTTPS APP_ORIGIN.');
     const db = await database(dir);
+    const budget = createTurnBudget(db,{turnFetch,analyticsFetch});
+    const pollBudget=()=>budget.poll().catch(()=>console.error('TURN budget worker failed'));
+    const budgetInterval=worker?setInterval(pollBudget,15000):null;
+    budgetInterval?.unref();
+    if(worker) void pollBudget();
     const unlisten = await db.listen('vyra_activity', uid => emit(uid, 'activity', {}));
     let mailBusy = false, pushBusy = false;
     const runPush = async () => {
@@ -277,16 +283,27 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 }
                 if (!b || Array.isArray(b) || typeof b !== 'object')
                     fail(400, 'Expected an object.');
+                if (action === 'staff/turnBudget') {
+                    if(ctx.me.role !== 'owner') fail(403,'Owner access required.');
+                    return json(res,await budget.status());
+                }
+                if (action === 'callBudgetStatus') {
+                    await db.transaction(d => callAccess(d,ctx.me.id,b.room));
+                    return json(res,{allowed:(await budget.status()).allowed});
+                }
                 if (action === 'callIce') {
                     if (!callsEnabled()) fail(503, 'Private calls are temporarily disabled.');
                     await db.transaction(d => callAccess(d, ctx.me.id, b.room));
                     const limits = credentialLimits();
                     await rate(db, 'turn:user:' + ctx.me.id, limits.user, 1440);
                     await rate(db, 'turn:global', limits.global, 1440);
-                    return json(res, await issueIceServers(ctx.me.id, turnFetch));
+                    return json(res, await budget.issue(ctx.me.id));
                 }
-                if (action === 'signal' && b.type === 'ring')
+                if (action === 'signal' && b.type === 'ring') {
                     await rate(db, 'call:ring:' + ctx.me.id, 10, 10);
+                    await db.transaction(d => callAccess(d,ctx.me.id,b.room));
+                    await budget.requireAllowed();
+                }
                 const after = [];
                 const val = await db.transaction(async (d) => {
                     const c = { ...ctx, d, b, res, ip, device, after };
@@ -342,7 +359,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
         }
     });
     return { server, db, close: async () => {
-            clearInterval(interval); clearInterval(pushInterval);
+            clearInterval(interval); clearInterval(pushInterval); clearInterval(budgetInterval);
             for (const set of streams.values())
                 for (const s of set)
                     s.end();

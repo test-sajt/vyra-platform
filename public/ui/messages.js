@@ -191,6 +191,7 @@ function clean() {
     const c = call;
     call = null;
     clearTimeout(c.timer);
+    clearInterval(c.budgetTimer);
     stopRingtone();
     c.pc?.close();
     c.stream?.getTracks().forEach(x => x.stop());
@@ -255,6 +256,16 @@ async function connectCall() {
     c.pc = new RTCPeerConnection({ iceServers });
     stream.getTracks().forEach(tr => c.pc.addTrack(tr, stream));
     c.stage = 'connected';
+    c.budgetTimer = setInterval(async () => {
+        if (call !== c) return;
+        try {
+            const b = await api('callBudgetStatus', {room:c.room});
+            if (b.allowed === true || call !== c) return;
+        } catch { if(call !== c) return; }
+        toast(t('Call paused by usage protection.', 'Poziv je zaustavljen zbog zaštite potrošnje.'));
+        clean();
+        api('signal',{room:c.room,type:'hangup',data:{}}).catch(()=>{});
+    }, 30000);
     clearTimeout(c.timer);
     c.timer = setTimeout(() => { if (call === c) end().catch(() => {}); }, maxSeconds * 1000);
     modal(t('Private call', 'Privatan poziv'), '<div class="stack" data-call><video class="callvideo" id="remoteCall" autoplay playsinline></video><video class="callself" id="selfCall" muted autoplay playsinline></video>' + button('hangup', t('End call', 'Završi poziv'), '', 'danger') + '</div>');

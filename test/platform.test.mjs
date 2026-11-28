@@ -22,7 +22,8 @@ test('VYRA multi-account HTTP and database acceptance', async (t) => {
             { urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turns:turn.cloudflare.com:443?transport=tcp'], username: 'temporary-user', credential: 'temporary-credential' }
         ] }, { status: 201 });
     };
-    let app = await createApp({ dir, worker: false, turnFetch });
+    const analyticsFetch=async()=>Response.json({data:{viewer:{accounts:[{callsTurnUsageAdaptiveGroups:[]}]}}});
+    let app = await createApp({ dir, worker: false, turnFetch, analyticsFetch });
     await new Promise(r => app.server.listen(socketPath, r));
     let base = 'http://localhost';
     t.after(() => app.close());
@@ -174,7 +175,7 @@ test('VYRA multi-account HTTP and database acceptance', async (t) => {
         const pending = (await api('openRoom', { members: [mod.id] }, admin.cookie)).data.id;
         await api('message', { room: pending, body: 'Hello' }, admin.cookie, 403);
         await tt.test('Cloudflare TURN credentials are scoped to accepted private conversations', async (turnTest) => {
-            const env = { CLOUDFLARE_TURN_KEY_ID: 'a'.repeat(32), CLOUDFLARE_TURN_API_TOKEN: 'mock-server-secret', TURN_USER_DAILY_LIMIT: '2', TURN_GLOBAL_DAILY_LIMIT: '3', VYRA_CALLS_ENABLED: 'true' };
+            const env = { CLOUDFLARE_ACCOUNT_ID:'b'.repeat(32), CLOUDFLARE_ANALYTICS_API_TOKEN:'mock-analytics', TURN_BILLING_DAY:'27', CLOUDFLARE_TURN_KEY_ID: 'a'.repeat(32), CLOUDFLARE_TURN_API_TOKEN: 'mock-server-secret', TURN_USER_DAILY_LIMIT: '2', TURN_GLOBAL_DAILY_LIMIT: '3', VYRA_CALLS_ENABLED: 'true' };
             const prev = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
             Object.assign(process.env, env);
             try {
@@ -186,6 +187,10 @@ test('VYRA multi-account HTTP and database acceptance', async (t) => {
                 const boot = await (await fetch(base + '/api/bootstrap', { headers: { Cookie: admin.cookie } })).text();
                 assert.ok(!boot.includes('mock-server-secret') && !boot.includes('temporary-credential'));
                 await api('roomRequest', { room: pending, accept: true }, mod.cookie);
+                await api('staff/turnBudget', {}, admin.cookie, 403);
+                assert.equal((await api('staff/turnBudget', {}, owner.cookie)).data.status, 'ok');
+                assert.equal((await api('callBudgetStatus', { room: pending }, admin.cookie)).data.allowed, true);
+                await api('callBudgetStatus', { room: pending }, owner.cookie, 403);
                 await turnTest.test('incoming call recovery, notification, mute, expiry and authorization', async () => {
                     const getCall = async (cookie, status = 200) => {
                         const response = await fetch(base + '/api/incomingCall', { headers: { Cookie: cookie } });

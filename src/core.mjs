@@ -78,7 +78,7 @@ export async function database(dir) {
     if (!remote)
         await db.waitReady;
     await db.exec('CREATE TABLE IF NOT EXISTS vyra_migrations(id integer PRIMARY KEY)');
-    for (const [i, file] of ['001_platform.sql', '002_delivery.sql', '003_communication.sql', '004_privacy.sql', '005_activity.sql', '006_mail_and_sessions.sql', '007_incoming_calls.sql', '008_follow_request_activity.sql'].entries()) {
+    for (const [i, file] of ['001_platform.sql', '002_delivery.sql', '003_communication.sql', '004_privacy.sql', '005_activity.sql', '006_mail_and_sessions.sql', '007_incoming_calls.sql', '008_follow_request_activity.sql', '009_turn_budget.sql'].entries()) {
         await db.transaction(async (d) => {
             if (remote)
                 await d.exec('SELECT pg_advisory_xact_lock(795113492)');
