@@ -120,9 +120,8 @@ function connect() {
     clearInterval(poll);
     poll = setInterval(() => {
         if (!document.hidden && state.me)
-            counts().catch(() => {
-            });
-    }, 20000);
+            { counts().catch(() => {}); checkIncoming(); }
+    }, 5000);
 }
 export async function display(page, arg, version) {
     clearTimeout(timer);

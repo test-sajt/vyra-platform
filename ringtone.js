@@ -14,16 +14,27 @@ function tone() {
         osc.start(t); osc.stop(t+0.29); nodes.push(osc);
     }
 }
-function unlock() {
+export async function unlock() {
     try {
         const Audio = window.AudioContext || window.webkitAudioContext;
         if (!Audio) return;
         context ||= new Audio();
-        if (context.state !== 'running') context.resume().then(() => { if (active) tone(); }).catch(() => {});
+        if (context.state !== 'running') await context.resume();
+        if (active) tone();
+        return context.state === 'running';
     } catch {}
 }
 // Browser policy requires a real user gesture. Install before the first app click.
 document.addEventListener('pointerdown', unlock, { passive: true });
 document.addEventListener('keydown', unlock);
+document.addEventListener('click', unlock, {capture:true});
+document.addEventListener('touchend', unlock, {passive:true});
 export function startRingtone() { stopRingtone(); active = true; tone(); interval = setInterval(tone, 2200); }
 export function stopRingtone() { active = false; clearInterval(interval); stopNodes(); }
+
+export async function testRingtone() {
+    const ready=await unlock();
+    if(!ready) throw Error('Browser audio is blocked / Pregledač blokira zvuk.');
+    if(active) return;
+    startRingtone(); setTimeout(()=>stopRingtone(),1500);
+}

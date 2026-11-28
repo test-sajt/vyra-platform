@@ -296,7 +296,7 @@ export async function signal(s) {
             if (call || !live || live.room !== s.room || live.from !== s.from) return;
             call = { room: s.room, video: live.data.video === true, stage: 'incoming', candidates: [] };
             modal(t('Incoming call', 'Dolazni poziv'), '<div class="stack" data-call>' + e(title(r)) + '<p>' + (call.video ? t('Video call', 'Video poziv') : t('Audio call', 'Audio poziv')) + '</p>' + button('pickup', t('Accept', 'Prihvati'), '', 'primary') + button('hangup', t('Decline', 'Odbij')) + '</div>');
-            if (!r.muted && state.me?.settings?.notices !== 'off') startRingtone();
+            if (live.notify === true) startRingtone();
             call.timer = setTimeout(clean, Math.max(0, Math.min(45000, new Date(live.expires).getTime() - Date.now())));
             return;
         }

@@ -1,4 +1,4 @@
-import { qr, transcode, deliveryWebhook, pushReady, pushJobs, subscribe } from './integrations.mjs';
+import { qr, transcode, deliveryWebhook, pushReady, pushJobs, subscribe, testPush } from './integrations.mjs';
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -38,6 +38,10 @@ async function extras(action, c) {
         return rows(d, 'SELECT * FROM features ORDER BY key');
     if (action === 'push')
         return subscribe(d, id, b);
+    if (action === 'testPush') {
+        await rate(d, 'push:test:' + id, 3, 5);
+        return testPush(d,id,b);
+    }
     if (action === 'settings') {
         const old = me.settings || {}, next = { ...old };
         const options = { theme: ['dark', 'light', 'system'], language: ['en', 'sr'], messages: ['followers', 'requests', 'anyone'], motion: ['system', 'reduce'], autoplay: ['on', 'off'], data: ['normal', 'low'], recommendations: ['on', 'off'], emailNotices: ['on', 'off'], notices: ['on', 'off'], activity: ['on', 'off'], tags: ['following', 'everyone', 'off'], mentions: ['following', 'everyone', 'off'], comments: ['audience', 'following', 'off'], sensitive: ['limit', 'show'], storyAudience: ['followers', 'close'] };
@@ -120,23 +124,23 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
         throw Error('Production requires Supabase Auth and an HTTPS APP_ORIGIN.');
     const db = await database(dir);
     const unlisten = await db.listen('vyra_activity', uid => emit(uid, 'activity', {}));
-    let busy = false;
+    let mailBusy = false, pushBusy = false;
+    const runPush = async () => {
+        if (pushBusy) return;
+        pushBusy = true;
+        try { await pushJobs(db); }
+        catch(e) { console.error('Web Push worker:',e.code||e.name); }
+        finally { pushBusy = false; }
+    };
     const interval = worker ? setInterval(async () => {
-        if (busy)
-            return;
-        busy = true;
-        try {
-            await jobs(db);
-            await pushJobs(db);
-        }
-        catch (e) {
-            console.error('Background delivery:', e.code || e.name);
-        }
-        finally {
-            busy = false;
-        }
+        if (mailBusy) return;
+        mailBusy = true;
+        try { await jobs(db); }
+        catch (e) { console.error('Mail/maintenance worker:',e.code||e.name); }
+        finally { mailBusy = false; }
     }, 15000) : null;
-    interval?.unref();
+    const pushInterval = worker ? setInterval(runPush, 3000) : null;
+    interval?.unref(); pushInterval?.unref();
     const server = http.createServer(async (req, res) => {
         try {
             const path = decodeURIComponent(new URL(req.url, 'http://local').pathname), method = req.method;
@@ -337,7 +341,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
         }
     });
     return { server, db, close: async () => {
-            clearInterval(interval);
+            clearInterval(interval); clearInterval(pushInterval);
             for (const set of streams.values())
                 for (const s of set)
                     s.end();

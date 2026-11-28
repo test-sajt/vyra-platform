@@ -8,7 +8,7 @@ import { createApp } from '../src/server.mjs';
 import { one, uuid } from '../src/core.mjs';
 import { jobs } from '../src/staff.mjs';
 import { pushJobs } from '../src/integrations.mjs';
-import { createECDH } from 'node:crypto';
+import { createECDH, randomBytes, hkdfSync, createDecipheriv } from 'node:crypto';
 test('VYRA multi-account HTTP and database acceptance', async (t) => {
     const dir = await mkdtemp(join(tmpdir(), 'vyra-test-'));
     let issued = 0, providerError = false;
@@ -180,13 +180,27 @@ test('VYRA multi-account HTTP and database acceptance', async (t) => {
                     const old = Object.fromEntries(Object.keys(vars).map(k=>[k,process.env[k]]));
                     const oldFetch = globalThis.fetch;
                     const endpoint = 'https://fcm.googleapis.com/fcm/send/vyra-test';
+                    const receiver=createECDH('prime256v1'); const receiverPublic=receiver.generateKeys(); const authSecret=randomBytes(16);
+                    const keys={p256dh:receiverPublic.toString('base64url'),auth:authSecret.toString('base64url')};
+                    function decrypt(body) {
+                        const salt=body.subarray(0,16), serverPublic=body.subarray(21,21+body[20]), encrypted=body.subarray(21+body[20]);
+                        const hk=(ikm,salt,info,len)=>Buffer.from(hkdfSync('sha256',ikm,salt,info,len));
+                        const ikm=hk(receiver.computeSecret(serverPublic),authSecret,Buffer.concat([Buffer.from('WebPush: info\0'),receiverPublic,serverPublic]),32);
+                        const decipher=createDecipheriv('aes-128-gcm',hk(ikm,salt,Buffer.from('Content-Encoding: aes128gcm\0'),16),hk(ikm,salt,Buffer.from('Content-Encoding: nonce\0'),12));
+                        decipher.setAuthTag(encrypted.subarray(-16));const plaintext=Buffer.concat([decipher.update(encrypted.subarray(0,-16)),decipher.final()]);assert.equal(plaintext.at(-1),2);return JSON.parse(plaintext.subarray(0,-1));
+                    }
                     try {
                         Object.assign(process.env, vars);
-                        await app.db.query('INSERT INTO push_subscriptions(actor,endpoint,subscription,last_notice) VALUES($1,$2,$3,0)', [mod.id,endpoint, { endpoint }]);
+                        await app.db.query('INSERT INTO push_subscriptions(actor,endpoint,subscription,last_notice) VALUES($1,$2,$3,0)', [mod.id,endpoint, { endpoint, keys }]);
                         let deliveries = 0;
-                        globalThis.fetch = async (url,init) => { assert.equal(String(url),endpoint); assert.equal(init.headers.Urgency,'high'); assert.equal(init.headers.TTL,'45'); deliveries++; return new Response(null,{status:201}); };
+                        const types=[];
+                        globalThis.fetch = async (url,init) => { assert.equal(String(url),endpoint); assert.equal(init.headers['Content-Encoding'],'aes128gcm'); const msg=decrypt(init.body);types.push(msg.type); if(msg.type==='call') {assert.equal(init.headers.Urgency,'high');assert.ok(Number(init.headers.TTL)<=45);} deliveries++; return new Response(null,{status:201}); };
                         await pushJobs(app.db);
-                        assert.equal(deliveries,1);
+                        assert.equal(deliveries,1);assert.deepEqual(types,['call']);
+                        await api('testPush',{endpoint},owner.cookie,409);
+                        const result=await api('testPush',{endpoint},mod.cookie);assert.equal(result.data.providerStatus,201);assert.equal(result.data.ok,true);
+                        await app.db.query("INSERT INTO notices(recipient,actor,kind,ref) VALUES($1,$2,'message',$3)",[mod.id,admin.id,pending]);
+                        await pushJobs(app.db); assert.deepEqual(types,['call','test','activity']);
                     } finally {
                         globalThis.fetch=oldFetch;
                         for (const [k,v] of Object.entries(old)) { if(v===undefined) delete process.env[k]; else process.env[k]=v; }
