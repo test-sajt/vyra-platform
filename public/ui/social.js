@@ -1,23 +1,32 @@
-import { state, root, t, e, ico, brand, button, ib, person, avatar, accountName, VerifiedBadge, actions, forms, field, check, form, modal, close, empty, toast, api, refresh, go, copy, dlg } from './common.js';
-const labels = () => ({ home: t('Home', 'Početna'), explore: t('Explore', 'Istraži'), search: t('Search', 'Pretraga'), create: t('Create', 'Kreiraj'), reels: t('Reels', 'Reels'), profile: t('Profile', 'Profil'), messages: t('Messages', 'Poruke'), notifications: t('Activity', 'Aktivnost'), settings: t('Settings', 'Podešavanja'), about: t('About us', 'O nama'), staff: t('Control Center', 'Kontrolni centar'), item: t('Post', 'Objava'), room: t('Conversation', 'Razgovor') });
+import {profileExtras,connectionsPage,circlesPage,circlePage} from './exclusive.js';
+import { state, root, t, e, ico, brand, button, ib, person, avatar, accountName, roleTitle, VerifiedBadge, actions, forms, field, check, form, modal, close, empty, toast, api, refresh, go, copy, dlg } from './common.js';
+const labels = () => ({ creator: t('Creator Studio','Studio za kreatore'), connections: 'Connections', circles: 'Circles & Memories', circle: 'Circle', home: t('Home', 'Početna'), explore: t('Explore', 'Istraži'), search: t('Search', 'Pretraga'), create: t('Create', 'Kreiraj'), reels: t('Reels', 'Reels'), profile: t('Profile', 'Profil'), messages: t('Messages', 'Poruke'), notifications: t('Activity', 'Aktivnost'), settings: t('Settings', 'Podešavanja'), about: t('About us', 'O nama'), staff: t('Control Center', 'Kontrolni centar'), item: t('Post', 'Objava'), room: t('Conversation', 'Razgovor') });
 export const main = () => document.querySelector('#content');
 const link = (k, p) => '<a class="navlink ' + (k === p ? 'active' : '') + '" href="#' + k + '" ' + (k === p ? 'aria-current="page"' : '') + '>' + ico(k) + '<span>' + labels()[k] + '</span></a>';
 const headIcon = (k, c) => '<a class="iconbtn" aria-label="' + labels()[k] + '" href="#' + k + '">' + ico(k) + '<span class="counter" data-count="' + c + '"></span></a>';
 function shell(page) {
     const staff = ['owner', 'administrator', 'moderator'].includes(state.me.role);
-    return '<div class="shell"><aside class="side">' + brand() + '<nav>' + ['home', 'search', 'explore', 'reels', 'messages', 'notifications', 'create', 'profile', 'settings', 'about', ...(staff ? ['staff'] : [])].map(k => link(k, page)).join('') + '</nav><div class="me">' + person(state.me) + '</div></aside><main class="appmain"><header class="apphead">' + (page === 'home' ? brand() : '') + '<h1 class="' + (page === 'home' ? 'home-title' : '') + '">' + e(labels()[page] || 'VYRA') + '</h1><nav>' + headIcon('notifications', 'unread') + headIcon('messages', 'messages') + headIcon('settings', '') + '</nav></header><div class="content" id="content"><div class="spinner" role="status" aria-label="' + t('Loading', 'Učitavanje') + '"></div></div></main><nav class="bottom">' + ['home', 'explore', 'create', 'reels', 'profile'].map(k => link(k, page)).join('') + '</nav></div>';
+    return '<div class="shell"><aside class="side">' + brand() + '<nav>' + ['home', 'search', 'explore', 'reels', 'messages', 'notifications', 'create', 'creator', 'profile', 'connections', 'circles', 'settings', 'about', ...(staff ? ['staff'] : [])].map(k => link(k, page)).join('') + '</nav><div class="me">' + person(state.me) + '</div></aside><main class="appmain"><header class="apphead">' + (page === 'home' ? brand() : '') + '<h1 class="' + (page === 'home' ? 'home-title' : '') + '">' + e(labels()[page] || 'VYRA') + '</h1><nav>' + headIcon('notifications', 'unread') + headIcon('messages', 'messages') + headIcon('settings', '') + '</nav></header><div class="content" id="content"><div class="spinner" role="status" aria-label="' + t('Loading', 'Učitavanje') + '"></div></div></main><nav class="bottom">' + ['home', 'explore', 'create', 'reels', 'profile'].map(k => link(k, page)).join('') + '</nav></div>';
 }
+let countsPending;
 export async function counts() {
     if (!state.me)
         return;
-    const v = await api('summary', {});
+    const uid = state.me.id;
+    if (countsPending?.uid !== uid) {
+        const pending = {uid, request: api('summary', {})};
+        countsPending = pending;
+        pending.request.then(() => {if(countsPending===pending) countsPending=undefined;}, () => {if(countsPending===pending) countsPending=undefined;});
+    }
+    const v = await countsPending.request;
+    if (state.me?.id !== uid) return;
     document.querySelectorAll('[data-count]').forEach(el => {
         const n = Number(v[el.dataset.count] || 0);
         el.textContent = n > 0 ? (n > 99 ? '99+' : n) : '';
     });
 }
 const time = v => new Date(v).toLocaleDateString(state.lang === 'sr' ? 'sr-Latn' : 'en', { month: 'short', day: 'numeric' });
-export const media = (m, alt = '', play = false) => m.mime.startsWith('video/') ? '<video ' + (m.thumbnail ? 'poster="/thumb/' + e(m.id) + '" ' : '') + (play ? 'muted ' : '') + 'controls playsinline preload="' + (state.me?.settings?.data === 'low' ? 'none' : 'metadata') + '" src="/media/' + e(m.id) + '"></video>' : m.mime.startsWith('audio/') ? '<audio controls preload="none" src="/media/' + e(m.id) + '"></audio>' : '<img loading="lazy" src="/media/' + e(m.id) + '" alt="' + e(alt) + '">';
+export const media = (m, alt = '', play = false) => m.mime.startsWith('video/') ? '<video ' + (m.thumbnail ? 'poster="/thumb/' + e(m.id) + '" ' : '') + (play ? 'muted ' : '') + 'controls playsinline preload="' + (state.me?.settings?.data === 'low' ? 'none' : 'metadata') + '" src="/media/' + e(m.id) + '"></video>' : m.mime.startsWith('audio/') ? '<audio controls preload="none" src="/media/' + e(m.id) + '"></audio>' : '<img loading="lazy" decoding="async" src="/media/' + e(m.id) + '" alt="' + e(alt) + '">';
 const attr = (k, v) => 'data-' + k + '="' + e(v) + '"';
 const cards = new Map(), remember = x => (cards.set(String(x.id), x), x);
 function controls(x) {
@@ -95,9 +104,10 @@ function connect() {
             if (verified.has(n.dataset.account))
                 n.insertAdjacentHTML('beforeend', VerifiedBadge({ verified: true }));
         }
+        const previousRole=state.me?.role;
         await refresh();
-        if (state.page === 'staff' && !dlg.open)
-            await state.render();
+        if (previousRole!==state.me?.role && state.page==='staff' && !['owner','administrator','moderator'].includes(state.me?.role)) { go('home'); return; }
+        if ((previousRole!==state.me?.role || ['staff','profile'].includes(state.page)) && !dlg.open) await state.render();
     });
     ev.addEventListener('typing', event => {
         const v = JSON.parse(event.data);
@@ -132,11 +142,14 @@ export async function display(page, arg, version) {
     });
     let html;
     if (page === 'home') {
-        if (state.me.settings?.recommendations === 'off' && mode === 'home')
+        if (state.me.settings?.recommendations !== 'on' && mode === 'home')
             mode = 'following';
         const [s, feed] = await Promise.all([api('feed', { mode: 'stories' }), listing({ mode })]);
-        html = '<div class="stack">' + storyRow(s) + tabs([['home', t('For you', 'Za tebe')], ['following', t('Following', 'Pratim')], ['favorites', t('Favorites', 'Omiljeni')]], mode, 'feedMode') + feed + '</div>';
+        html = '<div class="stack">' + storyRow(s) + tabs([...(state.me.settings?.recommendations === 'on' ? [['home', t('For you', 'Za tebe')]] : []), ['following', t('Following', 'Pratim')], ['favorites', t('Favorites', 'Omiljeni')]], mode, 'feedMode') + feed + '</div>';
     }
+    else if (page === 'connections') html = await connectionsPage();
+    else if (page === 'circles') html = await circlesPage();
+    else if (page === 'circle') html = await circlePage(arg);
     else if (page === 'profile')
         html = await profile(arg);
     else if (page === 'item')
@@ -147,6 +160,7 @@ export async function display(page, arg, version) {
         html = await notifications();
     else if (page === 'reels')
         html = await reels();
+    else if (page === 'creator') html = await (await import('./creator.js')).creatorPage();
     else if (page === 'create')
         html = await (await import('./studio.js')).studio(arg);
     else if (page === 'settings' || page === 'staff')
@@ -175,10 +189,12 @@ async function profile(arg) {
     if (!opts.some(([k]) => k === profileMode))
         profileMode = 'profile';
     state.profile = r;
+    const pioneer = Number.isInteger(r.pioneer_number) && r.pioneer_number>=1 && r.pioneer_number<=1000 ? '<div class="pioneer-profile"><span class="pioneer-title"><span aria-hidden="true">✦</span> VYRA PIONEER</span><small>'+t('Founding Member','Član prve generacije')+' #'+String(r.pioneer_number).padStart(4,'0')+'</small>'+(own ? button('togglePioneer',r.pioneer_visible?t('Hide badge','Sakrij oznaku'):t('Show badge','Prikaži oznaku'),'data-visible="'+String(!r.pioneer_visible)+'"')+(r.pioneer_visible?'':'<small>'+t('Only visible to you','Vidljivo samo tebi')+'</small>'):'')+'</div>':'';
     const collections = own && profileMode === 'saved' ? await api('collections', {}) : [];
     const collectionBar = collections.some(c => c.collection) ? '<div class="chips">' + button('collectionFilter', t('All collections', 'Sve kolekcije'), 'data-collection=""') + collections.filter(c => c.collection).map(c => button('collectionFilter', e(c.collection) + ' · ' + c.count, attr('collection', c.collection))).join('') + '</div>' : '';
-    return '<div class="stack"><section class="profilehead panel"><div class="row">' + avatar(a) + '<div class="grow"><h2>' + accountName(a) + '</h2><small>@' + e(a.username) + '</small></div>' + ib('profilemenu', 'more', t('Account options', 'Opcije naloga')) + '</div>' + (a.role ? '<div><span class="mark">' + (a.role === 'owner' ? 'CEO' : t('Development team', 'Razvojni tim')) + '</span></div>' : '') + (r.details ? '<p class="caption">' + e(r.details.bio) + '</p>' + (r.details.link ? '<a class="linkplain" rel="ugc noopener noreferrer" target="_blank" href="' + e(r.details.link) + '">' + e(r.details.link) + '</a>' : '') + '<div class="stats"><span><strong>' + r.details.posts + '</strong><small>' + t('Posts', 'Objave') + '</small></span>' + ['followers', 'following'].map((k, i) => button('people', '<strong>' + r.details[k] + '</strong><small>' + [t('Followers', 'Pratioci'), t('Following', 'Prati')][i] + '</small>', attr('mode', k))).join('') + '</div>' : '') + '<div class="actions">' + (own ? button('editProfile', t('Edit profile', 'Uredi profil'), '', 'primary') : button('follow', r.following == null ? t('Follow', 'Zaprati') : r.following ? t('Following', 'Pratiš') : t('Requested', 'Zahtev poslat'), attr('id', a.id) + ' data-state="' + (r.following == null) + '"', 'primary') + button('startDM', t('Message', 'Poruka'), attr('id', a.id))) + button('profileQR', t('QR code', 'QR kod')) + button('copyProfile', t('Share profile', 'Podeli profil')) + '</div></section>' + (r.allowed ? tabs(opts, profileMode, 'profileMode') + collectionBar + await listing({ mode: profileMode, target: ['saved', 'tagged'].includes(profileMode) ? undefined : a.id, q: profileMode === 'tagged' ? a.username : profileMode === 'saved' ? savedCollection : '' }, 'grid') : empty('lock', t('This account is private', 'Ovaj nalog je privatan'), t('Send a follow request to see their posts.', 'Pošalji zahtev za praćenje da vidiš objave.'))) + '</div>';
+    return '<div class="stack"><section class="profilehead panel"><div class="row">' + avatar(a) + '<div class="grow"><h2>' + accountName(a) + '</h2><small>@' + e(a.username) + '</small></div>' + ib('profilemenu', 'more', t('Account options', 'Opcije naloga')) + '</div>' + '<div class="profile-role">' + roleTitle(a.role) + '</div>' + pioneer + (r.early_creator ? '<div class="pioneer-profile"><span class="pioneer-title">✦ EARLY CREATOR</span></div>' : '') + profileExtras(r,own) + (r.details ? '<p class="caption">' + e(r.details.bio) + '</p>' + (r.details.link ? '<a class="linkplain" rel="ugc noopener noreferrer" target="_blank" href="' + e(r.details.link) + '">' + e(r.details.link) + '</a>' : '') + '<div class="stats"><span><strong>' + r.details.posts + '</strong><small>' + t('Posts', 'Objave') + '</small></span>' + ['followers', 'following'].map((k, i) => button('people', '<strong>' + r.details[k] + '</strong><small>' + [t('Followers', 'Pratioci'), t('Following', 'Prati')][i] + '</small>', attr('mode', k))).join('') + '</div>' : '') + '<div class="actions">' + (own ? button('editProfile', t('Edit profile', 'Uredi profil'), '', 'primary') : button('follow', r.following == null ? t('Follow', 'Zaprati') : r.following ? t('Following', 'Pratiš') : t('Requested', 'Zahtev poslat'), attr('id', a.id) + ' data-state="' + (r.following == null) + '"', 'primary') + button('startDM', t('Message', 'Poruka'), attr('id', a.id))) + button('profileQR', t('QR code', 'QR kod')) + button('copyProfile', t('Share profile', 'Podeli profil')) + (own ? '<a class="btn" href="#creator">'+t('Creator Studio','Studio za kreatore')+'</a>' : '') + '</div></section>' + (r.allowed ? tabs(opts, profileMode, 'profileMode') + collectionBar + await listing({ mode: profileMode, target: ['saved', 'tagged'].includes(profileMode) ? undefined : a.id, q: profileMode === 'tagged' ? a.username : profileMode === 'saved' ? savedCollection : '' }, 'grid') : empty('lock', t('This account is private', 'Ovaj nalog je privatan'), t('Send a follow request to see their posts.', 'Pošalji zahtev za praćenje da vidiš objave.'))) + '</div>';
 }
+actions.togglePioneer = async el => { await api('pioneerVisibility',{visible:el.dataset.visible==='true'}); await state.render(); };
 actions.follow = async (el) => {
     await api('follow', { target: el.dataset.id, state: el.dataset.state === 'true' });
     await state.render();
@@ -276,7 +292,7 @@ actions.sendPost = async (el) => {
     const m = await import('./messages.js');
     await m.forward(location.origin + '/#item/' + el.dataset.post);
 };
-actions.report = el => modal(t('Report', 'Prijavi'), form('report', '<input type="hidden" name="target" value="' + e(el.dataset.target) + '">' + field('reason', t('What happened?', 'Šta se dogodilo?'), 'textarea'), t('Submit report', 'Pošalji prijavu')));
+actions.report = el => modal(t('Report', 'Prijavi'), form('report', '<input type="hidden" name="target" value="' + e(el.dataset.target) + '">' + field('category',t('Reason category','Kategorija razloga'),'text',{options:[['other',t('Other','Ostalo')],['harassment',t('Harassment','Uznemiravanje')],['spam','Spam'],['safety',t('Safety','Bezbednost')],['privacy',t('Privacy','Privatnost')],['copyright',t('Copyright','Autorska prava')]]})+field('reason', t('What happened?', 'Šta se dogodilo?'), 'textarea',{attrs:'maxlength="1000"'}), t('Submit report', 'Pošalji prijavu')));
 forms.report = async (b) => {
     await api('report', b);
     close();
@@ -318,7 +334,7 @@ actions.comments = el => showComments(el.dataset.post);
 async function showComments(id, parent) {
     const x = cards.get(String(id)) || await api('item', { post: id });
     const list = await api('comments', { post: id });
-    modal(t('Comments', 'Komentari'), '<div class="list">' + list.map(c => '<div class="notice">' + accountName(c.account) + (c.parent ? ' <small>↳ #' + e(c.parent) + '</small>' : '') + (c.pinned ? ' · ' + t('Pinned', 'Zakačeno') : '') + '<p>' + e(c.body) + '</p><div class="chips">' + button('commentLike', ico('heart') + ' ' + c.likes, 'data-id="' + c.id + '" data-post="' + id + '" data-state="' + !c.liked + '"') + button('replyComment', t('Reply', 'Odgovori'), 'data-id="' + c.id + '" data-post="' + id + '"') + (x.author === state.me.id ? button('pinComment', c.pinned ? t('Unpin', 'Otkači') : t('Pin', 'Zakači'), 'data-id="' + c.id + '" data-post="' + id + '" data-state="' + !c.pinned + '"') : '') + button('report', t('Report', 'Prijavi'), attr('target', 'comment:' + c.id)) + '</div></div>').join('') + (x.comments_on ? form('comment', '<input type="hidden" name="post" value="' + id + '"><input type="hidden" name="parent" value="' + (parent || '') + '">' + field('body', parent ? t('Write a reply', 'Napiši odgovor') : t('Add a comment', 'Dodaj komentar'), 'textarea'), t('Send', 'Pošalji')) : '<p>' + t('Comments are closed.', 'Komentari su zatvoreni.') + '</p>') + '</div>');
+    modal(t('Comments', 'Komentari'), '<div class="list">' + list.map(c => '<div class="notice">' + accountName(c.account) + (c.parent ? ' <small>↳ #' + e(c.parent) + '</small>' : '') + (c.pinned ? ' · ' + t('Pinned', 'Zakačeno') : '') + '<p>' + e(c.body) + '</p><div class="chips">' + button('commentLike', ico('heart') + ' ' + c.likes, 'data-id="' + c.id + '" data-post="' + id + '" data-state="' + !c.liked + '"') + button('replyComment', t('Reply', 'Odgovori'), 'data-id="' + c.id + '" data-post="' + id + '"') + (x.author === state.me.id ? button('pinComment', c.pinned ? t('Unpin', 'Otkači') : t('Pin', 'Zakači'), 'data-id="' + c.id + '" data-post="' + id + '" data-state="' + !c.pinned + '"') : '') + (c.author===state.me.id ? button('editComment',t('Edit','Uredi'),'data-id="'+c.id+'" data-post="'+id+'" data-body="'+e(c.body)+'"') : '') + (c.author===state.me.id || x.author===state.me.id ? button('removeComment',t('Delete','Obriši'),'data-id="'+c.id+'" data-post="'+id+'"') : '') + button('report', t('Report', 'Prijavi'), attr('target', 'comment:' + c.id)) + '</div></div>').join('') + (x.comments_on ? form('comment', '<input type="hidden" name="post" value="' + id + '"><input type="hidden" name="parent" value="' + (parent || '') + '">' + field('body', parent ? t('Write a reply', 'Napiši odgovor') : t('Add a comment', 'Dodaj komentar'), 'textarea'), t('Send', 'Pošalji')) : '<p>' + t('Comments are closed.', 'Komentari su zatvoreni.') + '</p>') + '</div>');
 }
 ;
 forms.comment = async (b) => {
@@ -326,6 +342,10 @@ forms.comment = async (b) => {
     await updateCard(b.post);
     await showComments(b.post);
 };
+actions.editComment = el => modal(t('Edit comment','Uredi komentar'),form('editComment', '<input type="hidden" name="post" value="'+e(el.dataset.post)+'"><input type="hidden" name="comment" value="'+e(el.dataset.id)+'">'+field('body',t('Comment','Komentar'),'textarea',{value:el.dataset.body,attrs:'maxlength="1500"'}),t('Save','Sačuvaj')));
+forms.editComment=async b=>{await api('commentAction',{...b,kind:'edit'});await showComments(b.post);};
+actions.removeComment=el=>modal(t('Delete comment?','Obrisati komentar?'),'<p>'+t('Replies to this comment will also be removed.','Odgovori na ovaj komentar biće takođe obrisani.')+'</p>'+button('confirmRemoveComment',t('Delete','Obriši'),'data-id="'+e(el.dataset.id)+'" data-post="'+e(el.dataset.post)+'"','danger'));
+actions.confirmRemoveComment=async el=>{await api('commentAction',{post:el.dataset.post,comment:el.dataset.id,kind:'remove'});await updateCard(el.dataset.post);await showComments(el.dataset.post);};
 actions.replyComment = el => showComments(el.dataset.post, el.dataset.id);
 for (const [a, k] of [['commentLike', 'like'], ['pinComment', 'pin']])
     actions[a] = async (el) => {
@@ -436,13 +456,25 @@ forms.storyReply = async (b) => {
     close();
     await go('room/' + r.id);
 };
+const discoveryTopics = () => [['art',t('Art','Umetnost')],['gaming',t('Gaming','Igre')],['music',t('Music','Muzika')],['science',t('Science','Nauka')],['technology',t('Technology','Tehnologija')],['history',t('History','Istorija')],['nature',t('Nature','Priroda')],['books',t('Books','Knjige')],['sports',t('Sports','Sport')],['cooking',t('Cooking','Kuvanje')],['photography',t('Photography','Fotografija')],['education',t('Education','Obrazovanje')]];
+function discoveryControls() {
+    const s=state.me.settings||{}, active=s.recommendations==='on', selected=Array.isArray(s.discoveryTopics)?s.discoveryTopics:[];
+    return '<details class="panel accordion"><summary>'+t('Discovery preferences','Podešavanja preporuka')+'</summary>'+form('discoveryPrefs',check('enabled',t('Enable personalized recommendations','Uključi personalizovane preporuke'),active)+'<p class="subtle">'+t('Choose topics voluntarily. We match hashtags, not your private messages. Turn off or reset anytime.','Dobrovoljno izaberi teme. Koristimo oznake, a ne privatne poruke. Isključi ili resetuj u bilo kom trenutku.')+'</p>'+discoveryTopics().map(([k,l])=>check('topic_'+k,l+' (#'+k+')',selected.includes(k))).join(''),t('Save preferences','Sačuvaj podešavanja'))+button('discoveryReset',t('Reset recommendations','Resetuj preporuke'))+'</details>';
+}
+forms.discoveryPrefs = async b => {
+    await api('discoverySettings',{enabled:b.enabled==='on',topics:discoveryTopics().map(([k])=>k).filter(k=>b['topic_'+k]==='on')});
+    await refresh(); await state.render();
+};
+actions.discoveryReset = async () => {await api('resetRecommendations',{});await refresh();await state.render();};
 async function results(q) {
-    const [people, posts] = await Promise.all([api('people', { q }), api('feed', { mode: 'explore', q })]);
-    return '<div class="stack"><h3>' + t('Accounts', 'Nalozi') + '</h3>' + people.map(x => person(x.account)).join('') + (!people.length ? '<p class="subtle">' + t('No matching accounts.', 'Nema odgovarajućih naloga.') + '</p>' : '') + '<h3>' + t('Photos and videos', 'Fotografije i video') + '</h3>' + (posts.length ? grid(posts) : noPosts()) + '</div>';
+    const term=q.trim();
+    const [allPeople, posts, spotlight] = await Promise.all([term ? api('people', { q:term }) : api('discoveryCreators',{}), api('feed', { mode: 'explore', q:term }), term ? [] : api('creatorSpotlight',{})]);
+    const people=allPeople.filter(x=>!spotlight.some(s=>s.account.id===x.account.id));
+    return '<div class="stack">'+(spotlight.length ? '<section class="panel stack"><h3>'+t('Creator Spotlight','Predstavljamo kreatore')+'</h3><p class="subtle">'+t('A rotating selection of participating creators.','Promenljiv izbor kreatora koji učestvuju u programu.')+'</p>'+spotlight.map(x=>person(x.account)).join('')+'</section>' : '')+(term||people.length?'<h3>'+(term?t('Accounts','Nalozi'):t('Discover creators','Otkrij kreatore'))+'</h3>'+people.map(x=>person(x.account)).join('')+(!people.length?'<p class="subtle">'+t('No matching accounts.','Nema odgovarajućih naloga.')+'</p>':''):'')+'<h3>'+(term?t('Photos and videos','Fotografije i video'):t('Explore recent posts','Istraži objave'))+'</h3>'+(posts.length?grid(posts):noPosts())+'</div>';
 }
 async function explore() {
-    const [h, trends] = await Promise.all([api('history', {}), api('trends', {})]);
-    return '<div class="stack">' + form('search', field('q', t('Search people, captions, hashtags or audio', 'Pretraži ljude, opise, oznake ili zvuk'), 'search', { value: searchTerm, required: false, attrs: 'id="searchQ" maxlength="80" autocomplete="off"' }), t('Search', 'Pretraži')) + (h.length ? '<div class="chips">' + h.map(x => button('historyTerm', e(x.term), attr('term', x.term))).join('') + button('clearHistory', t('Clear history', 'Obriši istoriju')) + '</div>' : '') + (trends.length ? '<div class="chips">' + trends.map(x => button('historyTerm', '#' + e(x.tag) + ' · ' + x.count, attr('term', '#' + x.tag))).join('') + '</div>' : '') + '<div id="results">' + await results(searchTerm) + '</div></div>';
+    const [h,trends]=await Promise.all([api('history',{}),api('trends',{})]);
+    return '<div class="stack">'+discoveryControls()+form('search',field('q',t('Search people, captions, hashtags or audio','Pretraži ljude, opise, oznake ili zvuk'),'search',{value:searchTerm,required:false,attrs:'id="searchQ" maxlength="80" autocomplete="off"'}),t('Search','Pretraži'))+(h.length?'<div class="chips">'+h.map(x=>button('historyTerm',e(x.term),attr('term',x.term))).join('')+button('clearHistory',t('Clear history','Obriši istoriju'))+'</div>':'')+(trends.length?'<div class="chips">'+trends.map(x=>button('historyTerm','#'+e(x.tag)+' · '+x.count,attr('term','#'+x.tag))).join('')+'</div>':'')+'<div id="results">'+await results(searchTerm)+'</div></div>';
 }
 forms.search = async (b) => {
     searchTerm = b.q;
@@ -472,7 +504,7 @@ document.addEventListener('input', ev => {
         }
     }, 260);
 });
-const noticeLabels = () => ({ login: t('New sign-in', 'Nova prijava'), verified: t('Your account has been verified by VYRA.', 'VYRA je verifikovala tvoj nalog.'), like: t('liked your post', 'se sviđa tvoja objava'), comment: t('commented on your post', 'komentariše tvoju objavu'), reply: t('replied to your comment', 'odgovara na tvoj komentar'), comment_like: t('liked your comment', 'se sviđa tvoj komentar'), follow: t('followed you', 'te prati'), follow_request: t('requested to follow you', 'želi da te prati'), follow_request_accepted:t('· Follow request accepted','· Zahtev za praćenje prihvaćen'), follow_request_closed:t('· Follow request closed','· Zahtev za praćenje zatvoren'), accepted: t('accepted your follow request', 'prihvata tvoj zahtev'), message_request: t('sent a message request', 'šalje zahtev za poruke'), message: t('sent a message', 'šalje poruku'), call_ring: t('called you', 'te je pozvao/la'), tag: t('tagged you', 'te označava'), mention: t('mentioned you', 'te pominje'), story_like: t('liked your story', 'se sviđa tvoja priča'), collaboration: t('invited you to collaborate', 'poziva te na saradnju'), warning: t('Account warning', 'Upozorenje naloga'), announcement: t('VYRA announcement', 'VYRA obaveštenje') });
+const noticeLabels = () => ({ connection_request:t('sent a connection request','šalje zahtev za povezivanje'),circle_invite:t('invited you to a private space','poziva te u privatni prostor'), login: t('New sign-in', 'Nova prijava'), verified: t('Your account has been verified by VYRA.', 'VYRA je verifikovala tvoj nalog.'), like: t('liked your post', 'se sviđa tvoja objava'), comment: t('commented on your post', 'komentariše tvoju objavu'), reply: t('replied to your comment', 'odgovara na tvoj komentar'), comment_like: t('liked your comment', 'se sviđa tvoj komentar'), follow: t('followed you', 'te prati'), follow_request: t('requested to follow you', 'želi da te prati'), follow_request_accepted:t('· Follow request accepted','· Zahtev za praćenje prihvaćen'), follow_request_closed:t('· Follow request closed','· Zahtev za praćenje zatvoren'), accepted: t('accepted your follow request', 'prihvata tvoj zahtev'), message_request: t('sent a message request', 'šalje zahtev za poruke'), message: t('sent a message', 'šalje poruku'), call_ring: t('called you', 'te je pozvao/la'), tag: t('tagged you', 'te označava'), mention: t('mentioned you', 'te pominje'), story_like: t('liked your story', 'se sviđa tvoja priča'), collaboration: t('invited you to collaborate', 'poziva te na saradnju'), warning: t('Account warning', 'Upozorenje naloga'), announcement: t('VYRA announcement', 'VYRA obaveštenje') });
 async function notifications() {
     const data = await api('notices', {});
     const grouped = new Map();
@@ -485,7 +517,7 @@ async function notifications() {
             grouped.set(key, { ...notice, total: 1 });
     }
     const list = [...grouped.values()];
-    return '<div class="stack"><div class="sectionhead"><h2>' + t('Notifications', 'Obaveštenja') + '</h2>' + button('markRead', t('Mark all read', 'Označi sve kao pročitano')) + '</div>' + list.map(n => '<div class="notice">' + (n.account ? accountName(n.account) + ' ' : '') + e(noticeLabels()[n.kind] || n.kind) + (n.total > 1 ? ' ×' + n.total : '') + (['announcement', 'warning'].includes(n.kind) ? '<p>' + e(n.ref) + '</p>' : '') + ' <small>' + time(n.created) + '</small>' + (n.kind === 'follow_request' && n.account ? '<div class="chips">' + button('requestAction', t('Accept', 'Prihvati'), attr('id', n.account.id) + ' data-kind="accept"') + button('requestAction', t('Remove', 'Ukloni'), attr('id', n.account.id) + ' data-kind="remove"') + '</div>' : '') + (n.kind === 'collaboration' ? button('acceptCollab', t('Accept collaboration', 'Prihvati saradnju'), attr('post', n.ref)) : '') + (n.ref && !['announcement', 'warning'].includes(n.kind) ? '<a class="linkbtn btn" href="#' + (['message', 'message_request', 'call_ring'].includes(n.kind) ? 'room/' : 'item/') + e(n.ref) + '">' + t('Open', 'Otvori') + '</a>' : '') + '</div>').join('') + (!list.length ? empty('notifications', t('No activity yet', 'Još nema aktivnosti')) : '') + '</div>';
+    return '<div class="stack"><div class="sectionhead"><h2>' + t('Notifications', 'Obaveštenja') + '</h2>' + button('markRead', t('Mark all read', 'Označi sve kao pročitano')) + '</div>' + list.map(n => '<div class="notice">' + (n.account ? accountName(n.account) + ' ' : '') + e(noticeLabels()[n.kind] || n.kind) + (n.total > 1 ? ' ×' + n.total : '') + (['announcement', 'warning'].includes(n.kind) ? '<p>' + e(n.ref) + '</p>' : '') + ' <small>' + time(n.created) + '</small>' + (n.kind === 'follow_request' && n.account ? '<div class="chips">' + button('requestAction', t('Accept', 'Prihvati'), attr('id', n.account.id) + ' data-kind="accept"') + button('requestAction', t('Remove', 'Ukloni'), attr('id', n.account.id) + ' data-kind="remove"') + '</div>' : '') + (['connection_request','circle_invite'].includes(n.kind) ? '<a class="btn" href="#'+(n.kind==='connection_request'?'connections':'circles')+'">'+t('Open','Otvori')+'</a>' : '') + (n.kind === 'collaboration' ? button('acceptCollab', t('Accept collaboration', 'Prihvati saradnju'), attr('post', n.ref)) : '') + (n.ref && !['announcement', 'warning'].includes(n.kind) ? '<a class="linkbtn btn" href="#' + (['message', 'message_request', 'call_ring'].includes(n.kind) ? 'room/' : 'item/') + e(n.ref) + '">' + t('Open', 'Otvori') + '</a>' : '') + '</div>').join('') + (!list.length ? empty('notifications', t('No activity yet', 'Još nema aktivnosti')) : '') + '</div>';
 }
 actions.markRead = async () => {
     await api('readNotices', {});
@@ -497,12 +529,12 @@ actions.requestAction = async (el) => {
     try{await api('relation',{target:el.dataset.id,kind:el.dataset.kind});if(controls.isConnected)controls.textContent=el.dataset.kind==='accept'?t('Request accepted.','Zahtev prihvaćen.'):t('Request removed.','Zahtev uklonjen.');counts().catch(()=>{});if(state.page==='notifications')await state.render();}catch(err){buttons.forEach(b=>b.disabled=false);throw err;}
 };
 async function reels() {
-    const list = await api('feed', { mode: 'reels' });
+    const list = (await api('feed', { mode: 'reels' })).filter(x=>x.media?.[0]);
     if (!list.length)
         return empty('reels', t('No reels yet', 'Još nema reels snimaka'), '', '<a class="btn primary" href="#create/reel">' + t('Create a reel', 'Napravi reel') + '</a>');
     return '<div class="reelstream">' + list.map(x => {
         remember(x);
-        return '<section class="reel" data-reel="' + x.id + '"><video muted playsinline loop preload="none" controls data-src="/media/' + x.media[0].id + '"></video><div class="reelinfo">' + person(x.account, x.author !== state.me.id ? button('reelFollow', t('Follow', 'Zaprati'), attr('id', x.author)) : '') + '<p>' + e(x.caption) + '</p><small>' + x.views + ' ' + t('views', 'pregleda') + '</small><div data-reelbar="' + x.id + '">' + controls(x) + '</div>' + button('postmenu', t('Options', 'Opcije'), attr('post', x.id)) + '</div></section>';
+        return '<section class="reel" data-reel="' + x.id + '"><video muted playsinline preload="none" controls data-src="/media/' + x.media[0].id + '"></video><div class="reelinfo">' + person(x.account, x.author !== state.me.id ? button('reelFollow', t('Follow', 'Zaprati'), attr('id', x.author)) : '') + '<p>' + e(x.caption) + '</p><small>' + x.views + ' ' + t('views', 'pregleda') + '</small><div data-reelbar="' + x.id + '">' + controls(x) + '</div>' + button('postmenu', t('Options', 'Opcije'), attr('post', x.id)) + '</div></section>';
     }).join('') + '</div>';
 }
 actions.reelFollow = async (el) => {
@@ -521,8 +553,10 @@ function watchVideos() {
                     v.currentTime = Math.min(x.extras.trimStart, v.duration);
             };
             v.ontimeupdate = () => {
-                if (x.extras.trimEnd && v.currentTime > x.extras.trimEnd)
+                if (x.extras.trimEnd && v.currentTime > x.extras.trimEnd) {
+                    v.pause();
                     v.currentTime = x.extras.trimStart || 0;
+                }
             };
             v.onplaying = () => {
                 if (!v.dataset.counted) {
@@ -531,7 +565,7 @@ function watchVideos() {
                     });
                 }
             };
-            if (state.me.settings?.autoplay !== 'off')
+            if (!state.me.teen && state.me.settings?.autoplay === 'on')
                 v.play().catch(() => {
                 });
         }

@@ -1,0 +1,15 @@
+CREATE TABLE profile_identity(uid uuid PRIMARY KEY REFERENCES profiles ON DELETE CASCADE, theme text NOT NULL DEFAULT 'default' CHECK(theme IN ('default','royal','gold','ice','emerald','midnight')), headline text NOT NULL DEFAULT '', skills text NOT NULL DEFAULT '', project text NOT NULL DEFAULT '', project_url text NOT NULL DEFAULT '');
+CREATE TABLE profile_connections(id uuid PRIMARY KEY, requester uuid NOT NULL REFERENCES profiles ON DELETE CASCADE, recipient uuid NOT NULL REFERENCES profiles ON DELETE CASCADE, kind text NOT NULL CHECK(kind IN ('friends','family','dev','team')), accepted boolean NOT NULL DEFAULT false, requester_public boolean NOT NULL DEFAULT false, recipient_public boolean NOT NULL DEFAULT false, created timestamptz NOT NULL DEFAULT now(), CHECK(requester<>recipient));
+CREATE UNIQUE INDEX connection_pair ON profile_connections(least(requester,recipient),greatest(requester,recipient),kind);
+CREATE INDEX connection_recipient ON profile_connections(recipient);
+CREATE TABLE private_circles(id uuid PRIMARY KEY, owner uuid NOT NULL REFERENCES profiles ON DELETE CASCADE, title text NOT NULL, description text NOT NULL DEFAULT '', kind text NOT NULL CHECK(kind IN ('circle','memories')), created timestamptz NOT NULL DEFAULT now());
+CREATE TABLE circle_members(circle uuid REFERENCES private_circles ON DELETE CASCADE, uid uuid REFERENCES profiles ON DELETE CASCADE, accepted boolean NOT NULL DEFAULT false, joined timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(circle,uid));
+CREATE INDEX circle_member_uid ON circle_members(uid);
+CREATE TABLE circle_entries(id uuid PRIMARY KEY, circle uuid NOT NULL REFERENCES private_circles ON DELETE CASCADE, author uuid NOT NULL REFERENCES profiles ON DELETE CASCADE, body text NOT NULL DEFAULT '', post bigint REFERENCES posts ON DELETE CASCADE, created timestamptz NOT NULL DEFAULT now(), CHECK(body<>'' OR post IS NOT NULL));
+CREATE INDEX circle_entries_order ON circle_entries(circle,created DESC,id);
+ALTER TABLE profile_identity ENABLE ROW LEVEL SECURITY;
+ALTER TABLE profile_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE private_circles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE circle_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE circle_entries ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON profile_identity,profile_connections,private_circles,circle_members,circle_entries FROM PUBLIC;

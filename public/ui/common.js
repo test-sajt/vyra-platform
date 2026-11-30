@@ -9,6 +9,11 @@ export const brand = () => '<a class="brand" href="#' + (state.me ? 'home' : 'we
 export function VerifiedBadge(a) {
     return a?.verified ? button('badge', '<img src="/brand/vyra-verified.png" srcset="/brand/vyra-verified.webp 128w" sizes="24px" alt="">', 'aria-label="' + t('Verified by VYRA', 'Verifikovano od strane VYRA') + '"', 'verifybadge') : '';
 }
+export const roleNames = () => ({owner:t('CEO / OWNER','CEO / VLASNIK'),administrator:t('ADMINISTRATOR','ADMINISTRATOR'),moderator:t('MODERATOR','MODERATOR'),development:t('DEVELOPER','DEVELOPER'),head_development:t('HEAD OF DEVELOPMENT','ŠEF RAZVOJNOG TIMA'),deputy_development:t('DEPUTY HEAD OF DEVELOPMENT','ZAMENIK ŠEFA RAZVOJA'),senior_developer:'SENIOR DEVELOPER',junior_developer:'JUNIOR DEVELOPER',support:t('SUPPORT TEAM','TIM PODRŠKE'),qa_tester:'QA TESTER'});
+export function roleTitle(role) {
+    const label=Object.hasOwn(roleNames(),role)?roleNames()[role]:null;
+    return label ? '<span class="staff-title staff-title-'+e(role)+'">'+ico(role==='administrator'||role==='moderator'||role==='owner'?'staff':'team')+'<span>'+e(label)+'</span></span>' : '';
+}
 export function accountName(a) {
     return a ? '<span class="identity" data-account="' + e(a.id) + '"><a href="#profile/' + e(a.id) + '">' + e(a.name || a.username) + '</a>' + VerifiedBadge(a) + '</span>' : '';
 }
@@ -20,7 +25,7 @@ export function person(a, tail = '') {
 }
 export async function api(path, body) {
     const init = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
-    if (['bootstrap','signin','exchange','callBudgetStatus','staff/turnBudget','callIce'].includes(path) && typeof AbortSignal.timeout==='function') init.signal=AbortSignal.timeout(30000);
+    if (['summary','incomingCall','bootstrap','signin','exchange','callBudgetStatus','staff/turnBudget','staff/mediaStorage','callIce'].includes(path) && typeof AbortSignal.timeout==='function') init.signal=AbortSignal.timeout(30000);
     let r; try {r=await fetch('/api/'+path,init);} catch(err){if(err.name==='TimeoutError')throw Error(t('Connection is taking too long. Try again.','Veza predugo traje. Pokušaj ponovo.'));throw err;}
     let data;
     try {
