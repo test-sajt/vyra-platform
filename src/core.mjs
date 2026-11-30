@@ -12,7 +12,8 @@ export async function hash(pass) {
     return salt + '.' + (await scrypt(pass, salt, 64)).toString('hex');
 }
 export async function matches(pass, value) {
-    const [salt, h] = value.split('.');
+    const [salt, h] = String(value || '').split('.');
+    if (!salt || !/^[a-f0-9]{128}$/i.test(h || '')) return false;
     return timingSafeEqual(await scrypt(pass, salt, 64), Buffer.from(h, 'hex'));
 }
 export function fail(status, msg) {
@@ -78,7 +79,7 @@ export async function database(dir) {
     if (!remote)
         await db.waitReady;
     await db.exec('CREATE TABLE IF NOT EXISTS vyra_migrations(id integer PRIMARY KEY)');
-    for (const [i, file] of ['001_platform.sql', '002_delivery.sql', '003_communication.sql', '004_privacy.sql', '005_activity.sql', '006_mail_and_sessions.sql', '007_incoming_calls.sql', '008_follow_request_activity.sql', '009_turn_budget.sql'].entries()) {
+    for (const [i, file] of ['001_platform.sql', '002_delivery.sql', '003_communication.sql', '004_privacy.sql', '005_activity.sql', '006_mail_and_sessions.sql', '007_incoming_calls.sql', '008_follow_request_activity.sql', '009_turn_budget.sql', '010_security_privacy.sql', '011_media_storage.sql', '012_staff_management.sql', '013_performance.sql', '014_founding_1000.sql', '015_exclusive.sql', '016_control_center.sql', '017_safety_support.sql'].entries()) {
         await db.transaction(async (d) => {
             if (remote)
                 await d.exec('SELECT pg_advisory_xact_lock(795113492)');
@@ -90,7 +91,7 @@ export async function database(dir) {
     }
     return db;
 }
-export const names = "jsonb_build_object('id',p.id,'username',p.username,'name',p.name,'avatar',p.avatar,'verified',coalesce((SELECT verified FROM account_verifications WHERE uid=p.id),false),'role',(SELECT role FROM user_roles WHERE uid=p.id AND role IN ('owner','development')))";
+export const names = "jsonb_build_object('id',p.id,'username',p.username,'name',p.name,'avatar',p.avatar,'verified',coalesce((SELECT verified FROM account_verifications WHERE uid=p.id),false),'role',(SELECT role FROM user_roles WHERE uid=p.id AND role <> 'verified_creator'))";
 export async function notify(d, to, actor, kind, ref = '') {
     if (to !== actor)
         await d.query('INSERT INTO notices(recipient,actor,kind,ref) SELECT $1,$2,$3,$4 WHERE NOT blocked($1,$2)', [to, actor, kind, String(ref)]);

@@ -1,0 +1,169 @@
+import { createHash } from 'node:crypto';
+import { fail, identifier, one, rows, uuid } from './core.mjs';
+export const MAX_MEDIA_BYTES = 24 * 1024 * 1024;
+const ACCOUNT_LIMIT = 512 * 1024 * 1024;
+const MAX_THUMB = 512 * 1024;
+const sha = b => createHash('sha256').update(b).digest('hex');
+function cap(env, key, fallback) {
+    const raw = env[key] || String(fallback), n = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n < 1 || n > fallback) throw Error(`Invalid ${key}; maximum ${fallback} bytes.`);
+    return n;
+}
+export function mediaLimits(env=process.env) {
+    return { database: cap(env, 'MEDIA_DB_LIMIT_BYTES', 400000000), storage: cap(env, 'MEDIA_STORAGE_LIMIT_BYTES', 800000000) };
+}
+export function createMediaStorage({env=process.env, request=globalThis.fetch}={}) {
+    const mode=env.MEDIA_STORAGE_MODE || 'database';
+    if (!['database','supabase'].includes(mode)) throw Error('Invalid MEDIA_STORAGE_MODE.');
+    const limits=mediaLimits(env);
+    const key=env.SUPABASE_SERVICE_ROLE_KEY, bucket=env.MEDIA_STORAGE_BUCKET || 'vyra-private-media';
+    if (!/^[a-z0-9][a-z0-9-]{2,62}$/.test(bucket)) throw Error('Invalid media bucket.');
+    let base;
+    if (env.SUPABASE_URL && key) {
+        const u=new URL(env.SUPABASE_URL);
+        if (u.protocol !== 'https:' || u.username || u.password || u.pathname !== '/' || u.search || u.hash) throw Error('Invalid Supabase Storage URL.');
+        base=u.origin+'/storage/v1';
+    }
+    if (mode==='supabase' && !base) throw Error('Supabase Storage requires server URL and service role key.');
+    async function call(path, options={}) {
+        if (!base) fail(503,'Media storage unavailable.');
+        try {
+            return await request(base+path,{...options,redirect:'error',signal:AbortSignal.timeout(20000),headers:{apikey:key,Authorization:'Bearer '+key,...options.headers}});
+        } catch { fail(503,'Media storage unavailable.'); }
+    }
+    async function privateBucket() {
+        const r=await call('/bucket/'+bucket);
+        if (!r.ok) fail(503,'Media bucket unavailable.');
+        let b; try { b=await r.json(); } catch { fail(503,'Media bucket unavailable.'); }
+        if (b.public !== false || b.id !== bucket) fail(503,'Media bucket must be private.');
+    }
+    const objectPath=id=>'/object/'+bucket+'/'+identifier(id);
+    return {mode,limits,configured:Boolean(base),privateBucket,
+        async put(id,buf,mime) {
+            await privateBucket();
+            const r=await call(objectPath(id),{method:'POST',headers:{'Content-Type':mime,'x-upsert':'false','Cache-Control':'no-store'},body:buf});
+            if (!r.ok) fail(503,'Media storage upload failed.');
+            await r.body?.cancel().catch(()=>{});
+        },
+        async get(id,expected) {
+            if (!Number.isSafeInteger(expected) || expected < 1 || expected > MAX_MEDIA_BYTES) fail(503,'Invalid stored media size.');
+            const r=await call('/object/authenticated/'+bucket+'/'+identifier(id));
+            if (!r.ok || !r.body) fail(503,'Media storage read failed.');
+            const reader=r.body.getReader(), chunks=[];
+            let total=0;
+            try {
+                while (true) {
+                    const {done,value}=await reader.read(); if(done) break;
+                    total+=value.length;
+                    if(total>expected) fail(503,'Media storage size mismatch.');
+                    chunks.push(Buffer.from(value));
+                }
+            } catch { await reader.cancel().catch(()=>{}); fail(503,'Media storage read failed.'); }
+            if(total!==expected) fail(503,'Media storage size mismatch.');
+            return Buffer.concat(chunks,total);
+        },
+        async remove(id) {
+            await privateBucket();
+            const r=await call('/object/'+bucket,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefixes:[identifier(id)]})});
+            if(!r.ok) fail(503,'Media storage cleanup failed.');
+            await r.body?.cancel().catch(()=>{});
+        }
+    };
+}
+async function lock(d) { await d.query('UPDATE media_storage_guard SET revision=revision+1 WHERE id=1'); }
+export async function usage(d) {
+    const r=await one(d, `SELECT
+      (SELECT coalesce(sum(coalesce(octet_length(payload),0)::bigint+coalesce(octet_length(thumb),0)),0) FROM media) database_media_bytes,
+      (SELECT coalesce(sum(bytes),0) FROM media_storage_objects) storage_reserved_bytes,
+      (SELECT count(*) FROM media_storage_objects WHERE state<>'live') storage_pending_cleanup,
+      (SELECT count(*) FROM media WHERE storage_key IS NOT NULL) external_media_count,
+      (SELECT count(*) FROM media WHERE storage_key IS NULL) legacy_media_count`);
+    return Object.fromEntries(Object.entries(r).map(([k,v])=>[k,Number(v)]));
+}
+async function enforce(d,store,id,bytes,thumbBytes,external,purpose) {
+    const u=await usage(d);
+    if(purpose==='upload') {
+        const a=await one(d, `SELECT (SELECT coalesce(sum(bytes),0) FROM media WHERE owner=$1)+(SELECT coalesce(sum(bytes),0) FROM media_storage_objects WHERE owner=$1 AND state='pending' AND purpose='upload') n`,[id]);
+        if(Number(a.n)+bytes>ACCOUNT_LIMIT) fail(413,'Account media storage limit reached.');
+        if(u.database_media_bytes+thumbBytes+(external?0:bytes)>store.limits.database) fail(507,'Platform media database limit reached.');
+    }
+    if(external && u.storage_reserved_bytes+bytes>store.limits.storage) fail(507,'Platform media storage limit reached.');
+}
+async function reserve(db,store,owner,bytes,thumbBytes,purpose) {
+    const key=uuid();
+    await db.transaction(async d=>{
+        await lock(d); await enforce(d,store,owner,bytes,thumbBytes,true,purpose);
+        await d.query("INSERT INTO media_storage_objects(id,owner,bytes,state,purpose) VALUES($1,$2,$3,'pending',$4)",[key,owner,bytes,purpose]);
+    });
+    return key;
+}
+async function abandon(db,key) {
+    // Keep capacity reserved until a maintenance cleanup confirms deletion.
+    await db.query("UPDATE media_storage_objects SET state='garbage',owner=NULL WHERE id=$1 AND state='pending'",[key]);
+}
+export async function saveMedia(db,store,owner,buf,mime,thumb=null) {
+    if(buf.length>MAX_MEDIA_BYTES || (thumb?.length||0)>MAX_THUMB) fail(413,'Encoded media is too large.');
+    const id=uuid(), thumbBytes=thumb?.length||0;
+    if(store.mode==='database') {
+        await db.transaction(async d=>{
+            await lock(d); await enforce(d,store,owner,buf.length,thumbBytes,false,'upload');
+            await d.query('INSERT INTO media(id,owner,mime,bytes,payload,thumb) VALUES($1,$2,$3,$4,$5,$6)',[id,owner,mime,buf.length,buf,thumb]);
+        });
+        return {id,mime};
+    }
+    const key=await reserve(db,store,owner,buf.length,thumbBytes,'upload');
+    try {
+        await store.put(key,buf,mime);
+        await db.transaction(async d=>{
+            await lock(d);
+            const u=await usage(d);
+            if(u.database_media_bytes+thumbBytes>store.limits.database) fail(507,'Platform media database limit reached.');
+            await d.query('INSERT INTO media(id,owner,mime,bytes,payload,thumb,storage_key) VALUES($1,$2,$3,$4,NULL,$5,$6)',[id,owner,mime,buf.length,thumb,key]);
+            await d.query("UPDATE media_storage_objects SET state='live' WHERE id=$1 AND state='pending'",[key]);
+        });
+    } catch(e) { await abandon(db,key).catch(()=>{}); throw e; }
+    return {id,mime};
+}
+export async function readMedia(store,m,thumbnail=false) {
+    if(thumbnail) { if(!m.thumb) fail(404,'Thumbnail unavailable.'); return Buffer.from(m.thumb); }
+    if(m.storage_key && store.configured) {
+        try { return await store.get(m.storage_key,Number(m.bytes)); }
+        catch(e) { if(m.payload==null) throw e; }
+    }
+    if(m.payload!=null) return Buffer.from(m.payload);
+    fail(503,'Media storage unavailable.');
+}
+// Run maintenance functions only while uploads and account changes are stopped.
+export async function copyLegacy(db,store,id) {
+    const m=await one(db,'SELECT id,owner,mime,bytes,payload,storage_key FROM media WHERE id=$1',[id]);
+    if(!m || m.storage_key || !m.payload) return false;
+    const buf=Buffer.from(m.payload);
+    if(buf.length!==Number(m.bytes)||buf.length>MAX_MEDIA_BYTES) fail(422,'Legacy media size mismatch.');
+    const key=await reserve(db,store,m.owner,buf.length,0,'migration');
+    try {
+        await store.put(key,buf,m.mime);
+        if(sha(await store.get(key,buf.length))!==sha(buf)) fail(502,'Media verification failed.');
+        await db.transaction(async d=>{
+            await lock(d);
+            const changed=await one(d,'UPDATE media SET storage_key=$2 WHERE id=$1 AND storage_key IS NULL AND payload=$3 RETURNING id',[id,key,buf]);
+            if(!changed) fail(409,'Media changed during migration.');
+            await d.query("UPDATE media_storage_objects SET state='live' WHERE id=$1",[key]);
+        });
+        return true;
+    } catch(e) { await abandon(db,key).catch(()=>{}); throw e; }
+}
+export async function releaseLegacy(db,store,id) {
+    const m=await one(db,'SELECT bytes,payload,storage_key FROM media WHERE id=$1',[id]);
+    if(!m?.storage_key||!m.payload) return false;
+    const buf=Buffer.from(m.payload);
+    if(sha(await store.get(m.storage_key,Number(m.bytes)))!==sha(buf)) fail(502,'Media verification failed.');
+    return Boolean(await one(db,'UPDATE media SET payload=NULL WHERE id=$1 AND storage_key=$2 AND payload=$3 RETURNING id',[id,m.storage_key,buf]));
+}
+export async function cleanupObjects(db,store,limit=10) {
+    const list=await rows(db,"SELECT id FROM media_storage_objects o WHERE state<>'live' AND NOT EXISTS(SELECT FROM media m WHERE m.storage_key=o.id) AND created<now()-interval '1 hour' ORDER BY created LIMIT $1",[limit]);
+    for(const {id} of list) {
+        await store.remove(id);
+        await db.query("DELETE FROM media_storage_objects WHERE id=$1 AND state<>'live' AND NOT EXISTS(SELECT FROM media WHERE storage_key=$1)",[id]);
+    }
+    return list.length;
+}

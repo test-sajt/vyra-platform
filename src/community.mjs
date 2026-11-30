@@ -1,5 +1,6 @@
 import { one, rows, fail, names, str, number, identifier, choice, notify } from './core.mjs';
 import { post, account } from './social.mjs';
+import { requireStaffAssurance } from './auth.mjs';
 export async function community(action, c) {
     const { d, b, me } = c, id = me.id;
     if (action === 'collab') {
@@ -41,13 +42,14 @@ export async function community(action, c) {
         return { ok: true };
     }
     if (action === 'trends') {
-        return rows(d, `SELECT lower(m[1]) tag,count(*) count FROM posts p CROSS JOIN LATERAL regexp_matches(p.caption,'#([[:alnum:]_]+)','g') m WHERE visible($1,p) AND NOT p.archived AND p.published BETWEEN now()-interval '7 days' AND now() AND p.kind<>'story' GROUP BY lower(m[1]) ORDER BY count(*) DESC,tag LIMIT 8`, [id]);
+        return rows(d, `SELECT lower(m[1]) tag,count(*) count FROM posts p CROSS JOIN LATERAL regexp_matches(p.caption,'#([[:alnum:]_]+)','g') m WHERE visible($1,p) AND NOT p.sensitive AND p.audience<>'close' AND EXISTS(SELECT FROM profiles author WHERE author.id=p.author AND NOT author.private AND NOT author.teen) AND NOT EXISTS(SELECT FROM boundaries WHERE actor=$1 AND target=p.author AND kind='mute') AND NOT EXISTS(SELECT FROM reactions WHERE post=p.id AND actor=$1 AND kind='hide') AND NOT p.archived AND p.published BETWEEN now()-interval '7 days' AND now() AND p.kind<>'story' GROUP BY lower(m[1]) ORDER BY count(*) DESC,tag LIMIT 8`, [id]);
     }
     if (action === 'collections')
         return rows(d, "SELECT collection,count(*) count FROM reactions r JOIN posts p ON p.id=r.post WHERE r.actor=$1 AND r.kind='save' AND visible($1,p) GROUP BY collection ORDER BY collection", [id]);
     if (action === 'resetRecommendations') {
         await d.query("DELETE FROM reactions WHERE actor=$1 AND kind='hide'", [id]);
         await d.query('DELETE FROM search_history WHERE actor=$1', [id]);
+        await d.query("UPDATE profiles SET settings=settings || '{\"recommendations\":\"off\",\"discoveryTopics\":[]}'::jsonb WHERE id=$1",[id]);
         return { ok: true };
     }
     if (action === 'presence') {
@@ -57,10 +59,8 @@ export async function community(action, c) {
     if (action === 'moderationLog') {
         if (!['owner', 'administrator'].includes(me.role))
             fail(403, 'Staff access required.');
-        return rows(d, 'SELECT * FROM admin_audit ORDER BY id DESC LIMIT 100');
+        requireStaffAssurance(c);
+        return me.role === 'owner' ? rows(d, 'SELECT * FROM admin_audit ORDER BY id DESC LIMIT 100') : rows(d, "SELECT id,actor,action,target,created FROM admin_audit WHERE action IN ('warn','moderate','temporarySuspend') ORDER BY id DESC LIMIT 100");
     }
-    if (action === 'appeal') {
-        await d.query('INSERT INTO reports(actor,target,reason) VALUES($1,$2,$3)', [id, 'appeal:' + id, str(b.reason, 1600, true)]);
-        return { ok: true };
-    }
+
 }

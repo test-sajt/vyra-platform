@@ -1,17 +1,20 @@
 {
   "name": "vyra-platform",
-  "version": "0.1.0",
+  "version": "3.0.0-rc.1",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.16"
+    "node": "^22.16.0 || ^24.0.0"
   },
   "scripts": {
     "dev": "node --env-file-if-exists=.env scripts/dev.mjs",
     "start": "node --env-file-if-exists=.env src/server.mjs",
-    "test": "node --test test/platform.test.mjs test/push-worker.test.mjs test/startup.test.mjs test/turn-budget.test.mjs",
-    "test:browser": "node scripts/browser-test.mjs",
-    "owner": "node --env-file-if-exists=.env scripts/owner.mjs"
+    "test": "node scripts/test-isolated.mjs",
+    "test:browser": "node scripts/test-isolated.mjs browser",
+    "owner": "node --env-file-if-exists=.env scripts/owner.mjs",
+    "check": "node scripts/check.mjs",
+    "media:maintenance": "node --env-file-if-exists=.env scripts/media-maintenance.mjs",
+    "release:check": "node --env-file-if-exists=.env scripts/release-check.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "file:vendor/electric-sql-pglite-0.4.3.tgz"

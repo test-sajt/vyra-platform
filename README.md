@@ -1,12 +1,14 @@
 # VYRA
 
+**3.0.0-rc.1 release candidate:** read [release runbook](docs/RELEASE-3.0.md) and [QA gates](docs/QA-2.5.md) before deployment. Public release is not approved.
+
 A mobile-first social platform with a persistent PostgreSQL backend, four official VYRA brand assets and owner-controlled verification. This development release runs locally without external services. Hosted sign-in, outgoing email, mobile push and calls across restrictive networks require configuration.
 
 ## Start on Windows
 
 1. Extract the entire ZIP. Open the **VYRA** folder.
 2. Install Node.js 24 LTS if needed. Double-click **START-VYRA.cmd**.
-3. Open **http://127.0.0.1:4173** in your browser. Keep the terminal open. The launcher copies the example configuration on first use and installs the bundled database runtime offline.
+3. Open **http://127.0.0.1:4174** in your browser. Keep the terminal open. The launcher copies the example configuration on first use and installs the bundled database runtime offline.
 
 On macOS or Linux, use Node.js 24 and run the following in the project directory.
 
@@ -18,7 +20,7 @@ npm run dev
 
 ### Confirm your first local account
 
-Register through **Enter VYRA → Register**. In the **running VYRA terminal**, type `mail` and press Enter. Open the confirmation link for your account, then sign in. This local development mailbox contains real single-use confirmation and recovery links. Treat its contents as private. When Resend is configured, the delivery worker sends these transactional messages through the provider.
+Register through **Create your account**. In the **running VYRA terminal**, type `mail` and press Enter. Open the confirmation link for your account, then sign in. This local development mailbox contains real single-use confirmation and recovery links. Treat its contents as private. When Resend is configured, the delivery worker sends these transactional messages through the provider.
 
 ### Open your owner dashboard
 
@@ -30,7 +32,7 @@ In a hosted environment, use `npm run owner -- YOUR_AUTHENTICATED_UUID` from a p
 
 | Area | Included |
 | --- | --- |
-| Opening and recruitment | Original responsive artwork, image-relative Enter button, local optimized image sources, About page, eight configurable roles, application consent, private review, status changes, retention and email delivery history |
+| Opening and recruitment | Responsive landing page, registration and sign-in, local optimized image sources, About page, eight configurable roles, application consent, private review, status changes, retention and email delivery history |
 | Accounts | Email confirmation, sign-in, password recovery, persistent HttpOnly sessions, login history, session revocation, deactivation, deletion, data export and optional Supabase Google/TOTP authentication |
 | Profiles and discovery | Private defaults, follow requests, followers, favorites, close friends, block/mute/restrict, QR, identity badges, profile grid, tags, creator statistics, account/content/audio-title search, recent search history and real trending hashtags |
 | Publishing | Image and video posts, carousels, captions, alt text, text mentions, optional location, drafts, image crop/rotation/filter controls, professional scheduling, pin/archive/delete and collaborative author invitations |
@@ -39,7 +41,7 @@ In a hosted environment, use `npm run owner -- YOUR_AUTHENTICATED_UUID` from a p
 | Private communication | One-to-one and group chats, membership checks, request acceptance, voice notes, media attachments, forwarding, reactions, replies, editing, unsending, read receipts, typing, conversation search/pin/mute, group administration, optional GIF search and private WebRTC call signaling |
 | Administration | Live database counts, per-user roles, manual verification with private audit history, reports, warnings, suspension, post/comment removal, recruitment review, branding replacements, announcements, access switches and maintenance mode |
 
-Public live streaming is excluded. Production data lives in the database. The browser stores a language preference and, when configured, the Supabase SDK's provider session. The local development server uses PGlite, an embedded PostgreSQL engine, and persists its cluster under `DATA_DIR`. The authenticated application gateway checks content access on each media request.
+Public live streaming is excluded. V1.6 replaces the guest artwork with a bilingual responsive landing and harmonizes UI styling; see [Redesign 1.6](docs/REDESIGN-1.6.md). V1.5 adds public UI asset compression/revalidation and query indexes; see [Performance 1.5](docs/PERFORMANCE-1.5.md). V1.4 introduces an owner-only staff directory and profile titles; see [Staff 1.4](docs/STAFF-1.4.md). Account and content metadata live in the database. V1.3 supports optional private Supabase Storage for media originals; local mode remains database-only. See [Storage 1.3](docs/STORAGE-1.3.md) before activating hosted storage. The browser stores a language preference and, when configured, the Supabase SDK's provider session. The local development server uses PGlite, an embedded PostgreSQL engine, and persists its cluster under `DATA_DIR`. The authenticated application gateway checks content access on each media request.
 
 ## Configure external services
 
@@ -50,9 +52,10 @@ Copy `.env.example` to `.env`. Restart the server after changing configuration. 
 | Supabase Auth | Create an Auth project. Put its project URL in `SUPABASE_URL` and its publishable key in `SUPABASE_PUBLISHABLE_KEY`. Enable password sign-in and email confirmation. Configure the production site URL and allow the exact redirect URLs `https://YOUR_DOMAIN/?auth=return` and `https://YOUR_DOMAIN/?auth=recovery`. Configure Auth SMTP. Set the server-only `SUPABASE_SERVICE_ROLE_KEY` for hosted account deletion. Create a fresh data directory when switching a local test instance to hosted identities. |
 | Google | Create a Google OAuth web client, register the Supabase project callback `https://PROJECT_REF.supabase.co/auth/v1/callback`, and enter its client ID and secret in Supabase Auth's Google provider settings. The app checks the provider-issued identity server-side. |
 | Authenticator apps | Enable TOTP in Supabase Auth. Open VYRA Settings → Security and sessions → Authenticator setup. Confirm the generated key in an authenticator. Accounts with a verified factor must complete an AAL2 challenge before VYRA issues a new session. |
-| Managed PostgreSQL | Install the optional server driver with `npm install --save-exact pg@8` in the deployment checkout. Set `DATABASE_URL` to a dedicated PostgreSQL 17 database connection string. Use a TLS-verified direct or session-mode connection with permission to create the private `vyra` schema. Keep this schema out of public API exposure and restrict DB credentials to the server. Migrations run automatically. Existing PGlite data requires a deliberate export/import when switching backends. |
-| Recruitment email | Verify a sending domain in Resend. Set `RESEND_API_KEY`, `EMAIL_FROM` to an address on that domain, and `RECRUITMENT_EMAIL` to the configured recruitment inbox. Its requested address is prefilled in the server-only template. Applications are stored before email is attempted. The worker retries transient failures. Provider acceptance and final delivery have separate statuses. |
+| Managed PostgreSQL | For this release, the existing hosted build command remains `npm ci && npm install --no-save pg@8`; the pg lockfile migration is pending an online dependency verification. Set `DATABASE_URL` to a dedicated PostgreSQL 17 database connection string. Use a TLS-verified direct or session-mode connection with permission to create the private `vyra` schema. Keep this schema out of public API exposure and restrict DB credentials to the server. Migrations run automatically. Existing PGlite data requires a deliberate export/import when switching backends. |
+| Recruitment email | Verify a sending domain in Resend. Set `RESEND_API_KEY`, `EMAIL_FROM` to an address on that domain, and `RECRUITMENT_EMAIL` to the configured recruitment inbox. Set the recruitment inbox in your private server environment. Applications are stored before email is attempted. The worker retries transient failures. Provider acceptance and final delivery have separate statuses. |
 | Delivery receipts | In Resend, configure a webhook at `https://YOUR_DOMAIN/api/delivery-webhook` for email.delivered, email.bounced, email.failed and email.complained. Put its signing secret in `RESEND_WEBHOOK_SECRET`. The server verifies the signature and timestamp and deduplicates webhook events. |
+| Private media storage | Opt-in only after staging verification. See [Storage 1.3](docs/STORAGE-1.3.md). |
 | Video processing | Install FFmpeg with libx264, AAC and JPEG support and set `FFMPEG_PATH` to its executable. Video uploads are normalized to MP4, with generated thumbnails and physical trim when selected. Select a clip up to 180 seconds. Without FFmpeg, original MP4/WebM files are stored and reel trim uses playback boundaries. Each upload is limited to 24 MiB and account media storage to 512 MiB. |
 | Private calls | Cloudflare TURN is supported: configure `CLOUDFLARE_TURN_KEY_ID` and `CLOUDFLARE_TURN_API_TOKEN` as server-only environment variables. The server issues temporary ICE credentials only to authenticated members of accepted one-to-one conversations. Optional coturn fallback: `TURN_URL` and `TURN_SECRET`. HTTPS and explicit camera/microphone permission are required. See `docs/CLOUDFLARE-TURN.md` for limits and testing. |
 | Web Push | Run `node scripts/vapid.mjs` in a private terminal, copy the key pair to `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, and set `VAPID_SUBJECT` to your HTTPS support URL or administrative mailto URI. On HTTPS, an account can enable push for its device in Settings. Notifications contain a generic activity message. |
@@ -74,6 +77,17 @@ Hosting costs depend on active users, video minutes, egress, storage, transactio
 
 ## Verification and release status
 
-Run the integration tests with `npm test`. Run the browser suite with `npm run test:browser` using Python 3 and a local Chromium executable. Set `PYTHON` and `BROWSER_PATH` if they are outside your PATH. Browser tests use a temporary profile and an isolated database. The test fixture is the only bundled test video. It is never published to the application by default.
+Run `npm run check` followed by `npm test`. See `docs/FOUNDATION-1.1.md` and `docs/SECURITY-1.2.md` for release gates. Run the browser suite with `npm run test:browser` using Python 3 and a local Chromium executable. Set `PYTHON` and `BROWSER_PATH` if they are outside your PATH. Browser tests use a temporary profile and an isolated database. The test fixture is the only bundled test video. It is never published to the application by default.
 
 See **docs/ACCEPTANCE.md** for executed checks, integration boundaries and remaining release work. There is no public deployment URL or preconfigured owner account in this package.
+
+### Founding 1000 (V1.7)
+Initially inactive. Review eligibility before activation. See [Founding 1000](docs/PIONEER-1.7.md).
+
+### Social Experience (V1.8)
+Conversation history and search, opt-in read receipts, comment edit/delete and stricter group history privacy. See [Social Experience](docs/SOCIAL-1.8.md).
+
+
+## Safety and support (2.4)
+
+Open **Settings → Help and safety** for tickets, appeals and private report history. Owner and Administrator can process support and appeals; Support Team handles support only. See [Safety & Support](docs/SAFETY-2.4.md) for limitations and outstanding launch gates.

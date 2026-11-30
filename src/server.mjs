@@ -1,10 +1,18 @@
+import {registrationAllowed} from './release.mjs';
+import {safety} from './safety.mjs';
+import {featureEnabled,requireFeature} from './control.mjs';
+import {creator} from './creator.mjs';
+import {discovery} from './discovery.mjs';
+import {exclusive} from './exclusive.mjs';
+import {pioneerStatus, ownPioneer, pioneerVisibility} from './pioneer.mjs';
 import { qr, transcode, deliveryWebhook, pushReady, pushJobs, subscribe, testPush } from './integrations.mjs';
 import http from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import { createStaticAssets } from './static-assets.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, extname, resolve, sep } from 'node:path';
 import { database, one, rows, fail, rate, roles, config, choice, str, identifier, hash, matches, notify } from './core.mjs';
-import { auth, identity, setCookie, origin, hosted } from './auth.mjs';
+import { auth, identity, setCookie, origin, hosted, requireStaffAssurance } from './auth.mjs';
 import { staff, apply, jobs } from './staff.mjs';
 import { gifs } from './gifs.mjs';
 import { community } from './community.mjs';
@@ -12,6 +20,7 @@ import { social } from './social.mjs';
 import { callsEnabled, credentialLimits } from './turn.mjs';
 import { createTurnBudget } from './turn-budget.mjs';
 import { chat, streams, emit, callAccess, incomingCall } from './chat.mjs';
+import { createMediaStorage, readMedia, usage as mediaUsage } from './storage.mjs';
 import { upload, allowedMedia, validateMedia } from './media.mjs';
 const root = fileURLToPath(new URL('../public/', import.meta.url)), brandNames = ['vyra-mobile', 'vyra-desktop', 'vyra-icon', 'vyra-verified'];
 const formats = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' };
@@ -30,7 +39,7 @@ function json(res, v, code = 200) {
     res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(v));
 }
-const authActions = ['signup', 'signin', 'confirm', 'reset', 'recover', 'resend', 'exchange', 'logout'];
+const authActions = ['signup', 'signin', 'confirm', 'reset', 'recover', 'resend', 'exchange', 'logout', 'suspensionAppeal', 'suspensionAppealHistory'];
 async function extras(action, c) {
     const { d, b, me, res, session } = c, id = me.id;
     if (action === 'gifs')
@@ -45,7 +54,7 @@ async function extras(action, c) {
     }
     if (action === 'settings') {
         const old = me.settings || {}, next = { ...old };
-        const options = { theme: ['dark', 'light', 'system'], language: ['en', 'sr'], messages: ['followers', 'requests', 'anyone'], motion: ['system', 'reduce'], autoplay: ['on', 'off'], data: ['normal', 'low'], recommendations: ['on', 'off'], emailNotices: ['on', 'off'], notices: ['on', 'off'], activity: ['on', 'off'], tags: ['following', 'everyone', 'off'], mentions: ['following', 'everyone', 'off'], comments: ['audience', 'following', 'off'], sensitive: ['limit', 'show'], storyAudience: ['followers', 'close'] };
+        const options = { theme: ['dark', 'light', 'system'], language: ['en', 'sr'], messages: ['followers', 'requests', 'anyone'], motion: ['system', 'reduce'], autoplay: ['on', 'off'], data: ['normal', 'low'], recommendations: ['on', 'off'], emailNotices: ['on', 'off'], notices: ['on', 'off'], activity: ['on', 'off'], readReceipts: ['on','off'], tags: ['following', 'everyone', 'off'], mentions: ['following', 'everyone', 'off'], comments: ['audience', 'following', 'off'], sensitive: ['limit', 'show'], storyAudience: ['followers', 'close'] };
         for (const [k, v] of Object.entries(b)) {
             if (k === 'breakMinutes') {
                 if (!Number.isInteger(v) || v < 0 || v > 180)
@@ -53,7 +62,7 @@ async function extras(action, c) {
                 next[k] = v;
                 continue;
             }
-            if (!options[k])
+            if (!Object.hasOwn(options,k))
                 fail(400, 'Unknown setting.');
             next[k] = choice(v, options[k]);
         }
@@ -62,8 +71,7 @@ async function extras(action, c) {
             next.sensitive = 'limit';
         }
         ;
-        await d.query('UPDATE profiles SET settings=$2 WHERE id=$1', [id, next]);
-        return next;
+        return (await one(d, `UPDATE profiles SET settings=($2::jsonb - 'creatorProgram') || CASE WHEN settings ? 'creatorProgram' THEN jsonb_build_object('creatorProgram',settings->'creatorProgram') ELSE '{}'::jsonb END WHERE id=$1 RETURNING settings`, [id, next])).settings;
     }
     if (action === 'sessions')
         return { sessions: await rows(d, "SELECT left(digest,16) id,digest=$2 current,device,seen,expires FROM sessions WHERE uid=$1 AND expires>now() ORDER BY seen DESC", [id, session]), activity: await rows(d, 'SELECT device,created FROM login_activity WHERE uid=$1 ORDER BY created DESC LIMIT 20', [id]) };
@@ -75,7 +83,7 @@ async function extras(action, c) {
         if (hosted)
             fail(400, 'Use provider account security.');
         const a = await one(d, 'SELECT hash FROM credentials WHERE id=$1', [id]);
-        if (!await matches(str(b.old, 128, true), a.hash))
+        if (typeof b.old !== 'string' || b.old.length > 128 || !await matches(b.old, a.hash))
             fail(403, 'Current password is incorrect.');
         if (typeof b.password !== 'string' || b.password.length < 12 || b.password.length > 128)
             fail(400, 'Use 12–128 characters.');
@@ -84,13 +92,14 @@ async function extras(action, c) {
         return { ok: true };
     }
     if (action === 'export') {
-        return { profile: me, posts: await rows(d, 'SELECT * FROM posts WHERE author=$1', [id]), comments: await rows(d, 'SELECT * FROM comments WHERE author=$1', [id]), messages: await rows(d, 'SELECT * FROM messages WHERE sender=$1', [id]), bookmarks: await rows(d, "SELECT post,collection FROM reactions WHERE actor=$1 AND kind='save'", [id]), follows: await rows(d, 'SELECT * FROM follows WHERE actor=$1', [id]) };
+        return { reports: await rows(d,'SELECT id,target,reason,category,status,created,resolution,reviewed_at FROM reports WHERE actor=$1',[id]), identity: await one(d,'SELECT * FROM profile_identity WHERE uid=$1',[id]), connections: await rows(d,'SELECT * FROM profile_connections WHERE requester=$1 OR recipient=$1',[id]), circles: await rows(d,'SELECT * FROM private_circles WHERE owner=$1',[id]), circleMemberships: await rows(d,'SELECT * FROM circle_members WHERE uid=$1',[id]), circleEntries: await rows(d,'SELECT * FROM circle_entries WHERE author=$1',[id]), profile: me, posts: await rows(d, 'SELECT * FROM posts WHERE author=$1', [id]), comments: await rows(d, 'SELECT * FROM comments WHERE author=$1', [id]), messages: await rows(d, 'SELECT * FROM messages WHERE sender=$1', [id]), bookmarks: await rows(d, "SELECT post,collection FROM reactions WHERE actor=$1 AND kind='save'", [id]), follows: await rows(d, 'SELECT * FROM follows WHERE actor=$1', [id]) };
     }
     if (action === 'accountState') {
         if (me.role === 'owner')
             fail(403, 'Transfer ownership before closing this account.');
         if (b.confirm !== me.username)
             fail(400, 'Type your username to confirm.');
+        if (!['delete','deactivate'].includes(b.kind)) fail(400, 'Choose an account action.');
         if (b.kind === 'delete') {
             if (hosted) {
                 if (!process.env.SUPABASE_SERVICE_ROLE_KEY)
@@ -99,6 +108,7 @@ async function extras(action, c) {
                 if (!r.ok)
                     fail(502, 'Identity provider did not confirm deletion.');
             }
+            await d.query("DELETE FROM reports WHERE actor=$1 AND (target='support' OR target LIKE 'appeal:%')",[id]);
             await d.query('DELETE FROM profiles WHERE id=$1', [id]);
         }
         else {
@@ -117,12 +127,14 @@ async function extras(action, c) {
     }
     if (action === 'summary') {
         await d.query("UPDATE sessions SET seen=now() WHERE digest=$1 AND seen<now()-interval '1 minute'", [session]);
-        return one(d, "SELECT (SELECT count(*) FROM notices WHERE recipient=$1 AND NOT seen AND NOT blocked($1,actor)) unread,(SELECT count(*) FROM messages m JOIN members s ON s.room=m.room WHERE s.uid=$1 AND m.id>s.seen AND m.sender<>$1 AND NOT blocked($1,m.sender) AND NOT EXISTS(SELECT FROM members others WHERE others.room=s.room AND blocked($1,others.uid))) messages", [id]);
+        return one(d, "SELECT (SELECT count(*) FROM notices WHERE recipient=$1 AND NOT seen AND NOT blocked($1,actor)) unread,(SELECT count(*) FROM messages m JOIN members s ON s.room=m.room WHERE s.uid=$1 AND m.id>s.seen AND m.created>=s.joined AND m.sender<>$1 AND NOT blocked($1,m.sender) AND NOT EXISTS(SELECT FROM members others WHERE others.room=s.room AND blocked($1,others.uid))) messages", [id]);
     }
 }
-export async function createApp({ dir = process.env.DATA_DIR || './data', worker = true, turnFetch = globalThis.fetch, analyticsFetch = globalThis.fetch } = {}) {
-    if (process.env.NODE_ENV === 'production' && (!hosted || !origin.startsWith('https://')))
-        throw Error('Production requires Supabase Auth and an HTTPS APP_ORIGIN.');
+export async function createApp({ dir = process.env.DATA_DIR || './data', worker = true, turnFetch = globalThis.fetch, analyticsFetch = globalThis.fetch, storageFetch = globalThis.fetch, storageEnv = process.env } = {}) {
+    if (process.env.NODE_ENV === 'production' && (!hosted || !origin.startsWith('https://') || !process.env.DATABASE_URL))
+        throw Error('Production requires Supabase Auth, DATABASE_URL and an HTTPS APP_ORIGIN.');
+    const serveStatic = createStaticAssets();
+    const storage = createMediaStorage({env:storageEnv,request:storageFetch});
     const db = await database(dir);
     const budget = createTurnBudget(db,{turnFetch,analyticsFetch});
     const pollBudget=()=>budget.poll().catch(()=>console.error('TURN budget worker failed'));
@@ -147,10 +159,16 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
     }, 15000) : null;
     const pushInterval = worker ? setInterval(runPush, 3000) : null;
     interval?.unref(); pushInterval?.unref();
+    const startedAt=Date.now();
+    let requests=0, errors=0;
+    const runtime=()=>({version:'3.0.0-rc.1',uptime_seconds:Math.floor((Date.now()-startedAt)/1000),requests,errors,rss_bytes:process.memoryUsage().rss,heap_used_bytes:process.memoryUsage().heapUsed,calls_environment_enabled:callsEnabled(),worker_enabled:worker});
     const server = http.createServer(async (req, res) => {
+        requests++;
         try {
             const path = decodeURIComponent(new URL(req.url, 'http://local').pathname), method = req.method;
             res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('X-Frame-Options', 'DENY');
+            if (origin.startsWith('https://')) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
             res.setHeader('Referrer-Policy', 'no-referrer');
             res.setHeader('Cache-Control', 'no-store');
             res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
@@ -206,7 +224,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 const m = await allowedMedia(db, me.id, path.slice(7)), thumbnail = path.startsWith('/thumb/');
                 if (thumbnail && !m.thumb)
                     fail(404, 'Thumbnail unavailable.');
-                const buf = Buffer.from(thumbnail ? m.thumb : m.payload);
+                const buf = await readMedia(storage,m,thumbnail);
                 res.setHeader('Content-Type', thumbnail ? 'image/jpeg' : m.mime);
                 res.setHeader('Accept-Ranges', 'bytes');
                 const match = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
@@ -232,9 +250,13 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                     const result = await db.transaction(d => incomingCall(d,ctx.me.id));
                     return json(res, { call: result });
                 }
+                if (action === 'health' && method === 'GET') {
+                    await db.query('SELECT 1');
+                    return json(res, {ok:true});
+                }
                 if (action === 'bootstrap' && method === 'GET') {
                     const values = Object.fromEntries((await rows(db, "SELECT key,value FROM config WHERE key IN ('positions','about','maintenance')")).map(r=>[r.key,r.value]));
-                    return json(res, { me: ctx.me, gifs: Boolean(process.env.GIPHY_API_KEY), vapid: pushReady() ? process.env.VAPID_PUBLIC_KEY : null, positions: values.positions ?? roles, allPositions: roles, about: values.about ?? {}, hosted: hosted ? { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_PUBLISHABLE_KEY } : null, callsEnabled: callsEnabled(), maintenance: values.maintenance ?? false });
+                    return json(res, { pioneer: await pioneerStatus(db), myPioneer: ctx.me ? await ownPioneer(db,ctx.me.id) : null, me: ctx.me, gifs: Boolean(process.env.GIPHY_API_KEY), vapid: pushReady() ? process.env.VAPID_PUBLIC_KEY : null, positions: values.positions ?? roles, allPositions: roles, about: values.about ?? {}, hosted: hosted ? { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_PUBLISHABLE_KEY } : null, registrationEnabled: registrationAllowed() && await featureEnabled(db,'registration'), callsEnabled: callsEnabled() && await featureEnabled(db,'calls'), maintenance: values.maintenance ?? false });
                 }
                 if (method !== 'POST')
                     fail(405, 'Use POST.');
@@ -243,23 +265,27 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 const publicAction = authActions.includes(action) || action === 'apply';
                 if (!publicAction && !ctx.me)
                     fail(401, 'Sign in to continue.');
-                if (ctx.me && !['owner', 'administrator'].includes(ctx.me.role) && await config(db, 'maintenance', false) && !['logout'].includes(action))
+                if (ctx.me && !['owner', 'administrator'].includes(ctx.me.role) && await config(db, 'maintenance', false) && !['logout','supportRequest','myReports','appeal','report','staff/supportQueue','staff/supportResolve'].includes(action))
                     fail(503, 'VYRA is undergoing maintenance.');
-                if (['signin', 'signup', 'resend', 'recover', 'apply', 'exchange', 'reset', 'confirm'].includes(action))
+                if (['signin', 'signup', 'resend', 'recover', 'apply', 'exchange', 'reset', 'confirm', 'suspensionAppeal', 'suspensionAppealHistory'].includes(action))
                     await rate(db, ip + action, action === 'apply' ? 8 : 25, 15);
-                else if (['publish', 'message', 'comment', 'upload', 'report', 'openRoom'].includes(action))
+                else if (['supportRequest','appeal'].includes(action))
+                    await rate(db, ctx.me.id + action, 5, 60);
+                else if (['publish', 'message', 'comment', 'upload', 'report', 'openRoom', 'messageSearch'].includes(action))
                     await rate(db, ctx.me.id + action, 60, 10);
                 if (action === 'upload') {
+                    await requireFeature(db,'uploads');
                     const raw = await bytes(req, 24 * 1024 * 1024);
                     if (raw.length < 24)
                         fail(415, 'Invalid media.');
                     validateMedia(raw, type);
                     const { buf, mime, thumb, trimmed } = await transcode(raw, type, Number(req.headers['x-vyra-start'] || 0), Number(req.headers['x-vyra-end'] || 0));
-                    return json(res, { ...await db.transaction(d => upload(d, ctx.me.id, buf, mime, thumb)), trimmed: !!trimmed });
+                    return json(res, { ...await upload(db, storage, ctx.me.id, buf, mime, thumb), trimmed: !!trimmed });
                 }
                 if (action.startsWith('brand/')) {
                     if (ctx.me.role !== 'owner')
                         fail(403, 'Owner required.');
+                    requireStaffAssurance(ctx);
                     const name = choice(action.slice(6), brandNames), buf = await bytes(req, 10 * 1024 * 1024);
                     if (type !== 'image/png' || buf.length < 24)
                         fail(415, 'Choose a PNG image.');
@@ -283,15 +309,22 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 }
                 if (!b || Array.isArray(b) || typeof b !== 'object')
                     fail(400, 'Expected an object.');
+                if (action === 'staff/mediaStorage') {
+                    if(ctx.me.role !== 'owner') fail(403,'Owner access required.');
+                    requireStaffAssurance(ctx);
+                    return json(res,{...await mediaUsage(db),mode:storage.mode,limits:storage.limits});
+                }
                 if (action === 'staff/turnBudget') {
                     if(ctx.me.role !== 'owner') fail(403,'Owner access required.');
+                    requireStaffAssurance(ctx);
                     return json(res,await budget.status());
                 }
                 if (action === 'callBudgetStatus') {
                     await db.transaction(d => callAccess(d,ctx.me.id,b.room));
-                    return json(res,{allowed:(await budget.status()).allowed});
+                    return json(res,{allowed:callsEnabled() && await featureEnabled(db,'calls') && (await budget.status()).allowed});
                 }
                 if (action === 'callIce') {
+                    await requireFeature(db,'calls');
                     if (!callsEnabled()) fail(503, 'Private calls are temporarily disabled.');
                     await db.transaction(d => callAccess(d, ctx.me.id, b.room));
                     const limits = credentialLimits();
@@ -300,6 +333,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                     return json(res, await budget.issue(ctx.me.id));
                 }
                 if (action === 'signal' && b.type === 'ring') {
+                    await requireFeature(db,'calls');
                     await rate(db, 'call:ring:' + ctx.me.id, 10, 10);
                     await db.transaction(d => callAccess(d,ctx.me.id,b.room));
                     await budget.requireAllowed();
@@ -309,9 +343,16 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                     const c = { ...ctx, d, b, res, ip, device, after };
                     if (publicAction)
                         return action === 'apply' ? apply(d, b) : auth(action, c);
-                    if (action.startsWith('staff/'))
-                        return staff(action.slice(6), c);
-                    for (const fn of [social, chat, community, extras]) {
+                    if (action.startsWith('staff/')) {
+                        // Serialize staff operations with role changes; re-read identity under lock.
+                        await d.query("SELECT uid FROM user_roles WHERE role='owner' FOR UPDATE");
+                        const current = await identity(d, req);
+                        if (!current.me) fail(401, 'Sign in to continue.');
+                        requireStaffAssurance(current);
+                        return staff(action.slice(6), { ...c, ...current, runtime:runtime() });
+                    }
+                    if(action==='pioneerVisibility') return pioneerVisibility(d,ctx.me.id,b.visible);
+                    for (const fn of [safety, social, chat, community, exclusive, discovery, creator, extras]) {
                         const value = await fn(action, c);
                         if (value !== undefined)
                             return value;
@@ -321,7 +362,10 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 json(res, val);
                 for (const fn of after)
                     fn();
-                if (action === 'staff/verify' && val.changed) {
+                if (['staff/suspend','staff/temporarySuspend'].includes(action) && val.ok && (action==='staff/temporarySuspend' || b.state)) {
+                    for (const stream of streams.get(b.target)||[]) stream.end();
+                }
+                if (['staff/verify','staff/role'].includes(action) && val.changed) {
                     for (const uid of streams.keys())
                         emit(uid, 'identity', {});
                 }
@@ -341,6 +385,8 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
             const file = resolve(root, '.' + (path === '/' ? '/index.html' : path));
             if (!file.startsWith(resolve(root) + sep) || !formats[extname(file)])
                 fail(404, 'File unavailable.');
+            if (/^\/ui\/[a-z0-9-]+\.(?:js|css)$/.test(path))
+                return await serveStatic(req,res,file,formats[extname(file)]);
             const data = await readFile(file);
             res.setHeader('Content-Type', formats[extname(file)]);
             if (path.startsWith('/brand/'))
@@ -353,8 +399,8 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 return;
             }
             const code = e.status || (e.code === 'ENOENT' ? 404 : e.code === '23505' ? 409 : ['22P02', '23503', '23514', '22001'].includes(e.code) ? 400 : 500);
-            if (code === 500)
-                console.error(e.message);
+            if (code === 500) { errors++;
+                console.error('Request failed:', e.code || e.name || 'Error'); }
             json(res, { error: e.status ? e.message : code === 409 ? 'This account, application or item already exists.' : code === 400 ? 'Check your input.' : code === 404 ? 'File unavailable.' : 'Unable to complete this request.' }, code);
         }
     });

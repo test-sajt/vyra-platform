@@ -1,9 +1,13 @@
+import {topics as availableTopics} from './discovery.mjs';
+import {identityDetails} from './exclusive.mjs';
 import { one, rows, fail, str, url, username, identifier, choice, number, names, notify } from './core.mjs';
 const brief = names.replace("'verified',coalesce", "'verified',permitted($1,p.id) AND coalesce").replace("'avatar',p.avatar", "'avatar',CASE WHEN permitted($1,p.id) THEN p.avatar END");
 export async function account(d, id, target) {
-    const p = await one(d, `SELECT ${brief} account,p.private,permitted($1,p.id) allowed,(SELECT accepted FROM follows WHERE actor=$1 AND target=p.id) following,CASE WHEN permitted($1,p.id) THEN jsonb_build_object('bio',p.bio,'link',p.link,'kind',p.kind,'followers',(SELECT count(*) FROM follows WHERE target=p.id AND accepted AND NOT blocked($1,actor)),'following',(SELECT count(*) FROM follows WHERE actor=p.id AND accepted AND NOT blocked($1,target)),'posts',(SELECT count(*) FROM posts x WHERE author=p.id AND kind<>'story' AND NOT archived AND published<=now())) END details FROM profiles p WHERE (p.id::text=$2 OR lower(p.username)=lower($2)) AND NOT blocked($1,p.id) AND p.active AND NOT p.suspended`, [id, str(target, 80, true)]);
+    const p = await one(d, `SELECT ${brief} account,CASE WHEN permitted($1,p.id) THEN (SELECT number FROM pioneer_members WHERE uid=p.id AND (visible OR p.id=$1)) END pioneer_number,CASE WHEN p.id=$1 THEN (SELECT visible FROM pioneer_members WHERE uid=p.id) END pioneer_visible,p.private,permitted($1,p.id) allowed,(SELECT accepted FROM follows WHERE actor=$1 AND target=p.id) following,CASE WHEN permitted($1,p.id) THEN jsonb_build_object('bio',p.bio,'link',p.link,'kind',p.kind,'followers',(SELECT count(*) FROM follows WHERE target=p.id AND accepted AND NOT blocked($1,actor)),'following',(SELECT count(*) FROM follows WHERE actor=p.id AND accepted AND NOT blocked($1,target)),'posts',(SELECT count(*) FROM posts x WHERE author=p.id AND kind<>'story' AND NOT archived AND published<=now())) END details FROM profiles p WHERE (p.id::text=$2 OR lower(p.username)=lower($2)) AND NOT blocked($1,p.id) AND p.active AND NOT p.suspended`, [id, str(target, 80, true)]);
     if (!p)
         fail(404, 'Account unavailable.');
+    p.early_creator = p.allowed && Boolean((await one(d,`SELECT 1 FROM profiles p JOIN pioneer_members m ON m.uid=p.id WHERE p.id=$2 AND NOT p.teen AND NOT p.private AND p.kind IN ('creator','professional') AND p.settings->>'creatorProgram'='on' AND (m.visible OR p.id=$1)`,[id,p.account.id])));
+    p.exclusive = p.allowed ? await identityDetails(d,id,p.account.id) : null;
     return p;
 }
 const card = `SELECT x.*, ${names} account,coalesce((SELECT jsonb_agg(${brief.replaceAll('p.', 'co.')}) FROM collaborations col JOIN profiles co ON co.id=col.member WHERE col.post=x.id AND col.accepted AND NOT blocked($1,co.id)),'[]'::jsonb) collaborators,coalesce((SELECT jsonb_agg(jsonb_build_object('id',m.id,'mime',m.mime,'thumbnail',m.thumb IS NOT NULL) ORDER BY t.seq) FROM post_media t JOIN media m ON m.id=t.media WHERE t.post=x.id),'[]'::jsonb) media,
@@ -30,6 +34,28 @@ export async function feed(d, id, b) {
         clause += " AND NOT EXISTS(SELECT FROM boundaries WHERE actor=$1 AND target=p.id AND kind='mute') AND NOT EXISTS(SELECT FROM reactions WHERE post=x.id AND actor=$1 AND kind='hide')";
     if (['home', 'explore', 'reels', 'stories'].includes(mode))
         clause += ` AND (NOT x.sensitive OR (x.author=$1 OR EXISTS(SELECT FROM profiles self WHERE self.id=$1 AND NOT self.teen AND self.settings->>'sensitive'='show')))`;
+    // Discovery surfaces use explicitly chosen topics, never inferred private activity.
+    if (['home','explore','reels','following','favorites'].includes(mode)) {
+        const prefs = await one(d,'SELECT settings,teen FROM profiles WHERE id=$1',[id]);
+        const personalized = prefs?.settings?.recommendations === 'on' && ['home','explore','reels'].includes(mode) && !b.q;
+        const selected = personalized && Array.isArray(prefs.settings.discoveryTopics) ? prefs.settings.discoveryTopics.filter(x=>availableTopics.includes(x)) : [];
+        const follows = 'EXISTS(SELECT FROM follows f WHERE f.actor=$1 AND f.target=x.author AND f.accepted)';
+        if(mode==='home' && !personalized) clause += ` AND (x.author=$1 OR ${follows})`;
+        // Never recommend strangers' private profiles, teen profiles or close-friend posts.
+        if (['home','explore','reels'].includes(mode) && !b.q)
+            clause += ` AND (x.author=$1 OR ${follows} OR (NOT p.private AND NOT p.teen AND x.audience<>'close'))`;
+        const score = personalized ? `((CASE WHEN EXISTS(SELECT FROM regexp_matches(lower(x.caption),'#([[:alnum:]_]+)','g') m WHERE m[1]=ANY($5::text[])) THEN 2 ELSE 0 END) + CASE WHEN ${follows} THEN 1 ELSE 0 END)` : '(0 + cardinality($5::text[]))';
+        const cursor = b.cursor ? number(b.cursor) : null;
+        const target = b.target ? identifier(b.target) : null, term = str(b.q,100);
+        const filter = `(${clause}) AND ($3::uuid IS NULL OR p.id=$3) AND ($4::text='' OR x.caption ILIKE '%'||$4||'%' OR x.extras->>'audio' ILIKE '%'||$4||'%')`;
+        let previous = 4, date = '9999-12-31T00:00:00Z';
+        if(cursor) {
+            const anchor = await one(d,`SELECT ${score} tier,x.published::text published FROM posts x JOIN profiles p ON p.id=x.author WHERE x.id=$2 AND visible($1,x) AND ${filter}`,[id,cursor,target,term,selected]);
+            if(!anchor) return [];
+            previous=anchor.tier; date=anchor.published;
+        }
+        return rows(d,card+` AND ${filter} AND (${score},x.published,x.id)<($6::int,$7::timestamptz,$2::bigint) ORDER BY ${score} DESC,x.published DESC,x.id DESC LIMIT 20`,[id,cursor||'999999999999999999',target,term,selected,previous,date]);
+    }
     const tier = mode === 'profile' ? '(x.pinned)::int' : mode === 'home' ? "(EXISTS(SELECT FROM follows WHERE actor=$1 AND target=x.author AND accepted))::int" : '0::int';
     const cursor = b.cursor ? number(b.cursor) : null;
     let previous = 1;
@@ -54,7 +80,7 @@ export async function social(action, c) {
                 fail(400, 'Choose your uploaded image.');
         }
         ;
-        await d.query('UPDATE profiles SET username=$2,name=$3,bio=$4,link=$5,private=$6,kind=$7,avatar=$8 WHERE id=$1', [id, username(b.username ?? me.username), str(b.name ?? me.name, 80, true), str(b.bio ?? me.bio, 500), url(b.link ?? me.link), me.teen ? true : (b.private ?? me.private), choice(b.kind || me.kind, ['personal', 'creator', 'professional']), b.avatar || me.avatar]);
+        await d.query('UPDATE profiles SET username=$2,name=$3,bio=$4,link=$5,private=$6,kind=$7,avatar=$8,settings=CASE WHEN $6::boolean OR $7::text=\'personal\' OR teen THEN settings || \'{"creatorProgram":"off"}\'::jsonb ELSE settings END WHERE id=$1', [id, username(b.username ?? me.username), str(b.name ?? me.name, 80, true), str(b.bio ?? me.bio, 500), url(b.link ?? me.link), me.teen ? true : (b.private ?? me.private), choice(b.kind || me.kind, ['personal', 'creator', 'professional']), b.avatar || me.avatar]);
         return { ok: true };
     }
     if (action === 'follow' || action === 'relation') {
@@ -69,6 +95,7 @@ export async function social(action, c) {
         if (action === 'follow') {
             if (b.state === false) {
                 await d.query('DELETE FROM follows WHERE actor=$1 AND target=$2',[id,target]);
+                await d.query('DELETE FROM profile_connections WHERE (requester=$1 AND recipient=$2) OR (requester=$2 AND recipient=$1)',[id,target]);
                 await d.query("UPDATE notices SET kind='follow_request_closed',seen=true WHERE recipient=$1 AND actor=$2 AND kind='follow_request'",[target,id]);
             }
             else {
@@ -96,6 +123,7 @@ export async function social(action, c) {
         else {
             await d.query('INSERT INTO boundaries VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [id, target, k]);
             if(k==='block'){
+                await d.query('DELETE FROM profile_connections WHERE (requester=$1 AND recipient=$2) OR (requester=$2 AND recipient=$1)',[id,target]);
                 await d.query('DELETE FROM follows WHERE (actor=$1 AND target=$2) OR (actor=$2 AND target=$1)',[id,target]);
                 await d.query("UPDATE notices SET kind='follow_request_closed',seen=true WHERE kind='follow_request' AND ((recipient=$1 AND actor=$2) OR (recipient=$2 AND actor=$1))",[id,target]);
             }
@@ -196,7 +224,14 @@ export async function social(action, c) {
         const comm = await one(d, 'SELECT * FROM comments WHERE id=$1 AND post=$2 AND NOT blocked($3,author)', [number(b.comment), x.id, id]);
         if (!comm)
             fail(404, 'Comment unavailable.');
-        if (b.kind === 'pin') {
+        if (!['pin','like','remove','edit'].includes(b.kind)) fail(400,'Invalid comment action.');
+        if (b.kind === 'remove') {
+            if (comm.author!==id && x.author!==id) fail(403,'Only the comment or post author can remove this.');
+            await d.query('DELETE FROM comments WHERE id=$1',[comm.id]);
+        } else if (b.kind === 'edit') {
+            if (comm.author!==id) fail(403,'Only the comment author can edit.');
+            await d.query('UPDATE comments SET body=$2 WHERE id=$1',[comm.id,str(b.body,1500,true)]);
+        } else if (b.kind === 'pin') {
             if (x.author !== id)
                 fail(403, 'Only the author can pin.');
             await d.query('UPDATE comments SET pinned=$2 WHERE id=$1', [comm.id, b.state === true]);
@@ -229,11 +264,6 @@ export async function social(action, c) {
             await d.query('DELETE FROM drafts WHERE id=$1 AND actor=$2', [number(b.remove), id]);
         else
             await d.query('INSERT INTO drafts(actor,body) VALUES($1,$2)', [id, b.body]);
-        return { ok: true };
-    }
-    if (action === 'report') {
-        const target = str(b.target, 100, true);
-        await d.query('INSERT INTO reports(actor,target,reason) VALUES($1,$2,$3)', [id, target, str(b.reason, 1000, true)]);
         return { ok: true };
     }
     if (action === 'notices')

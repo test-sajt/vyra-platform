@@ -97,7 +97,9 @@ rl.on('line', async (input) => {
                 ))
                     throw Error('Confirm this account first.');
 
-                await d.query(
+                await d.query('SELECT singleton FROM pioneer_program WHERE singleton FOR UPDATE');
+        if (await one(d,'SELECT number FROM pioneer_members WHERE uid=$1',[id])) throw Error('A Pioneer account cannot be provisioned as owner.');
+        await d.query(
                     "INSERT INTO user_roles VALUES($1,'owner') ON CONFLICT(uid) DO UPDATE SET role='owner'",
                     [id]
                 );

@@ -1,23 +1,19 @@
-import { uuid, one, fail, identifier, choice } from './core.mjs';
+import { one, fail, identifier, choice } from './core.mjs';
+import { saveMedia } from './storage.mjs';
 import { roomAccess } from './chat.mjs';
 const types = ['image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm', 'audio/webm', 'audio/ogg', 'audio/mp4'];
 export function validateMedia(buf, mime) {
     choice(mime, types);
     const head = buf.subarray(0, 64);
     const ascii = head.toString('latin1');
-    const match = { 'image/png': head.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) && ascii.slice(12, 16) === 'IHDR', 'image/jpeg': head[0] === 255 && head[1] === 216 && head[2] === 255, 'image/webp': ascii.startsWith('RIFF') && ascii.slice(8, 12) === 'WEBP', 'video/mp4': ascii.slice(4, 8) === 'ftyp', 'audio/mp4': ascii.slice(4, 8) === 'ftyp', 'video/webm': head.readUInt32BE(0) === 0x1a45dfa3, 'audio/webm': head.readUInt32BE(0) === 0x1a45dfa3, 'audio/ogg': ascii.startsWith('OggS') };
+    const match = { 'image/png': head.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) && ascii.slice(12, 16) === 'IHDR', 'image/jpeg': head[0] === 255 && head[1] === 216 && head[2] === 255, 'image/webp': ascii.startsWith('RIFF') && ascii.slice(8, 12) === 'WEBP', 'video/mp4': ascii.slice(4, 8) === 'ftyp', 'audio/mp4': ascii.slice(4, 8) === 'ftyp', 'video/webm': head.length >= 4 && head.readUInt32BE(0) === 0x1a45dfa3, 'audio/webm': head.length >= 4 && head.readUInt32BE(0) === 0x1a45dfa3, 'audio/ogg': ascii.startsWith('OggS') };
     if (!match[mime])
         fail(415, 'File contents do not match the selected media type.');
 }
-export async function upload(d, id, buf, mime, thumb = null) {
-    if (buf.length < 24)
-        fail(415, 'Invalid media file.');
+export async function upload(db, store, id, buf, mime, thumb = null) {
+    if (buf.length < 24) fail(415, 'Invalid media file.');
     validateMedia(buf, mime);
-    if ((await one(d, 'SELECT coalesce(sum(bytes),0) n FROM media WHERE owner=$1', [id])).n * 1 + buf.length > 512 * 1024 * 1024)
-        fail(413, 'Account media storage limit reached.');
-    const key = uuid();
-    await d.query('INSERT INTO media(id,owner,mime,bytes,payload,thumb) VALUES($1,$2,$3,$4,$5,$6)', [key, id, mime, buf.length, buf, thumb]);
-    return { id: key, mime };
+    return saveMedia(db, store, id, buf, mime, thumb);
 }
 export async function allowedMedia(d, id, key) {
     identifier(key);

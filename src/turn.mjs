@@ -1,8 +1,9 @@
+import {callsAllowed} from './release.mjs';
 import { createHmac } from 'node:crypto';
 import { fail } from './core.mjs';
 export const CALL_SECONDS = 1500;
 export const TURN_TTL = 1800;
-export const callsEnabled = () => process.env.VYRA_CALLS_ENABLED !== 'false';
+export const callsEnabled = () => callsAllowed();
 export function credentialLimits() {
     const limit = (key, fallback, maximum) => {
         const n = Number(process.env[key] || fallback);

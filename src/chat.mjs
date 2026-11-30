@@ -1,3 +1,4 @@
+import {featureEnabled,requireFeature} from './control.mjs';
 import { callsEnabled } from './turn.mjs';
 import { gif } from './gifs.mjs';
 import { one, rows, fail, str, identifier, number, uuid, names, notify } from './core.mjs';
@@ -26,7 +27,7 @@ export async function callAccess(d, id, room) {
     return r;
 }
 export async function incomingCall(d, id) {
-    if (!callsEnabled()) return null;
+    if (!callsEnabled() || !await featureEnabled(d,'calls')) return null;
     const list = await rows(d, `SELECT room,caller,video,expires FROM incoming_calls WHERE recipient=$1 AND expires>now() AND NOT blocked($1,caller) ORDER BY expires DESC LIMIT 10`, [id]);
     for (const c of list) {
         try {
@@ -50,6 +51,7 @@ export async function chat(action, c) {
             if (await one(d, 'SELECT FROM profiles WHERE id=ANY($1::uuid[]) AND blocked(id,$2)', [ids, u]))
                 fail(403, 'Group unavailable.');
         }
+        if (ids.length>2) for (const u of ids) for (const v of ids) if(u!==v && await one(d,'SELECT FROM profiles WHERE id=$1 AND teen AND NOT EXISTS(SELECT FROM follows WHERE actor=$1 AND target=$2 AND accepted)',[u,v])) fail(403,'Group privacy settings prevent this invitation.');
         const pair = ids.length === 2 ? ids.join('/') : null;
         const room = await one(d, 'INSERT INTO rooms(id,title,creator,pair) VALUES($1,$2,$3,$4) ON CONFLICT(pair) DO UPDATE SET pair=excluded.pair RETURNING id', [uuid(), pair ? '' : str(b.title, 80, true), id, pair]);
         for (const u of ids) {
@@ -73,13 +75,13 @@ export async function chat(action, c) {
                 throw e;
             }
             const people = await participants(d, id, r.id);
-            const last = await one(d, 'SELECT body,created FROM messages WHERE room=$1 ORDER BY id DESC LIMIT 1', [r.id]);
-            const { unread } = await one(d, 'SELECT count(*) unread FROM messages WHERE room=$1 AND id>$2 AND sender<>$3', [r.id, r.seen, id]);
+            const last = await one(d, 'SELECT body,created FROM messages WHERE room=$1 AND created>=$2 ORDER BY id DESC LIMIT 1', [r.id,r.joined]);
+            const { unread } = await one(d, 'SELECT count(*) unread FROM messages WHERE room=$1 AND id>$2 AND sender<>$3 AND created>=$4', [r.id, r.seen, id,r.joined]);
             out.push({ ...r, people, last, unread });
         }
         return out;
     }
-    if (!['messages', 'message', 'messageAction', 'typing', 'signal', 'roomEdit', 'roomRequest', 'groupMember'].includes(action))
+    if (!['messages', 'messageSearch', 'message', 'messageAction', 'typing', 'signal', 'roomEdit', 'roomRequest', 'groupMember'].includes(action))
         return;
     const r = await roomAccess(d, id, b.room);
     const people = await participants(d, id, r.id);
@@ -119,10 +121,14 @@ export async function chat(action, c) {
     if (!['messages', 'roomEdit'].includes(action) && await one(d, 'SELECT FROM members WHERE room=$1 AND pending', [r.id]))
         fail(403, 'The message request must be accepted first.');
     if (action === 'messages') {
-        const ms = await rows(d, `SELECT m.*, ${names.replace("'verified',coalesce", "'verified',permitted($1,p.id) AND coalesce").replace("'avatar',p.avatar", "'avatar',CASE WHEN permitted($1,p.id) THEN p.avatar END")} account,f.mime,(SELECT jsonb_agg(emoji) FROM message_reactions WHERE message=m.id) reactions,(SELECT count(*) FROM members WHERE room=m.room AND uid<>m.sender AND seen>=m.id) seen FROM messages m JOIN profiles p ON p.id=m.sender LEFT JOIN media f ON f.id=m.media WHERE m.room=$2 AND m.created>=$4 AND m.id<$3 AND NOT blocked($1,p.id) ORDER BY m.id DESC LIMIT 80`, [id, r.id, number(b.cursor || '999999999999999999'), r.joined]);
-        if (ms.length)
+        const ms = await rows(d, `SELECT m.*, ${names.replace("'verified',coalesce", "'verified',permitted($1,p.id) AND coalesce").replace("'avatar',p.avatar", "'avatar',CASE WHEN permitted($1,p.id) THEN p.avatar END")} account,f.mime,(SELECT jsonb_agg(emoji) FROM message_reactions WHERE message=m.id) reactions,(SELECT count(*) FROM members mr JOIN profiles pr ON pr.id=mr.uid WHERE mr.room=m.room AND mr.uid<>m.sender AND mr.seen>=m.id AND mr.joined<=m.created AND coalesce(pr.settings->>'readReceipts','off')='on' AND coalesce((SELECT settings->>'readReceipts' FROM profiles WHERE id=$1),'off')='on') seen FROM messages m JOIN profiles p ON p.id=m.sender LEFT JOIN media f ON f.id=m.media WHERE m.room=$2 AND m.created>=$4 AND m.id<$3 AND NOT blocked($1,p.id) ORDER BY m.id DESC LIMIT 80`, [id, r.id, number(b.cursor || '999999999999999999'), r.joined]);
+        if (ms.length && !b.cursor)
             await d.query('UPDATE members SET seen=greatest(seen,$3) WHERE room=$1 AND uid=$2', [r.id, id, ms[0].id]);
         return { room: r, people, messages: ms.reverse() };
+    }
+    if (action === 'messageSearch') {
+        const q = str(b.q, 120, true);
+        return rows(d, `SELECT m.id,m.body,m.created,m.sender,${names.replace("'avatar',p.avatar", "'avatar',CASE WHEN permitted($1,p.id) THEN p.avatar END").replace("'verified',coalesce", "'verified',permitted($1,p.id) AND coalesce")} account FROM messages m JOIN profiles p ON p.id=m.sender WHERE m.room=$2 AND m.created>=$3 AND m.id<$4 AND NOT blocked($1,m.sender) AND strpos(lower(m.body),lower($5))>0 ORDER BY m.id DESC LIMIT 30`, [id,r.id,r.joined,number(b.cursor || '999999999999999999'),q]);
     }
     if (action === 'message') {
         if (!(await one(d, "SELECT enabled FROM features WHERE key='messages'"))?.enabled)
@@ -141,7 +147,7 @@ export async function chat(action, c) {
                 fail(403, 'Attachment unavailable.');
         }
         const reply = b.reply ? number(b.reply) : null;
-        if (reply && !await one(d, 'SELECT FROM messages WHERE id=$1 AND room=$2', [reply, r.id]))
+        if (reply && !await one(d, 'SELECT FROM messages WHERE id=$1 AND room=$2 AND created>=$3 AND NOT blocked($4,sender)', [reply, r.id,r.joined,id]))
             fail(400, 'Invalid reply.');
         const m = await one(d, 'INSERT INTO messages(room,sender,body,media,reply,gif_url) VALUES($1,$2,$3,$4,$5,$6) RETURNING id', [r.id, id, body, media, reply, gifUrl]);
         for (const p of people.filter(p => p.id !== id && !p.muted))
@@ -150,10 +156,13 @@ export async function chat(action, c) {
         return m;
     }
     if (action === 'messageAction') {
-        const m = await one(d, 'SELECT * FROM messages WHERE id=$1 AND room=$2', [number(b.message), r.id]);
+        const m = await one(d, 'SELECT * FROM messages WHERE id=$1 AND room=$2 AND created>=$3 AND NOT blocked($4,sender)', [number(b.message), r.id,r.joined,id]);
         if (!m)
             fail(404, 'Message unavailable.');
-        if (b.kind === 'react')
+        if (!['react','unreact','edit','unsend'].includes(b.kind)) fail(400,'Invalid message action.');
+        if (b.kind === 'unreact')
+            await d.query('DELETE FROM message_reactions WHERE message=$1 AND actor=$2',[m.id,id]);
+        else if (b.kind === 'react')
             await d.query('INSERT INTO message_reactions VALUES($1,$2,$3) ON CONFLICT(message,actor) DO UPDATE SET emoji=excluded.emoji', [m.id, id, str(b.emoji, 16, true)]);
         else {
             if (m.sender !== id)
@@ -175,6 +184,7 @@ export async function chat(action, c) {
             fail(400, 'Invalid private call.');
         if (!['hangup', 'decline'].includes(b.type)) {
             if (!callsEnabled()) fail(503, 'Private calls are temporarily disabled.');
+            await requireFeature(d,'calls');
             await canContact(d, id, people.find(x => x.id !== id).id, true);
         }
         if (JSON.stringify(b.data || {}).length > 24000)
