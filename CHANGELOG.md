@@ -99,3 +99,6 @@
 
 ## 3.1.1-rc.2
 - Premium shared visual layer, route-specific refinements, chat emoji picker and timestamp, activity grouping, composer drop zone, profile tab icons and loading skeleton. See docs/PREMIUM-3.1.1.md.
+
+## 3.1.2-rc.1
+- Copy picked media bytes before clearing Android picker, wait for selection to complete, and fall back to data URLs for photo decoding and previews. No schema or authorization changes.
