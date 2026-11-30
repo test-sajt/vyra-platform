@@ -162,7 +162,7 @@ try:
             assert js("document.documentElement.scrollWidth<=innerWidth"),dest
         wait("document.querySelector('.reel video').readyState>=2")
         goto("profile/"+owner_id,".profilehead");click('[data-do="people"][data-mode="followers"]');wait("!!document.querySelector('dialog .verifybadge')");click('dialog [data-do="close"]')
-        goto("create",".filedrop");click('[data-do="tagPicker"]');form("tagSearch",{"q":"browser_creator"});wait("!!document.querySelector('#tagResults .verifybadge')");click('dialog [data-do="close"]')
+        goto("create/story","#files");click('[data-do="composerNext"]');js("document.querySelector('details.accordion').open=true");click('[data-do="tagPicker"]');form("tagSearch",{"q":"browser_creator"});wait("!!document.querySelector('#tagResults .verifybadge')");click('dialog [data-do="close"]')
         goto("messages","#filterRooms");click('[data-do="compose"]');form("memberSearch",{"q":"browser_creator"});wait("!!document.querySelector('dialog .verifybadge')");click('dialog [data-do="close"]')
         goto("item/"+str(posted[0]),".posthead .verifybadge");click('[data-do="share"]');click('[data-do="sendPost"]');wait("!!document.querySelector('dialog .verifybadge')")
         ax=cmd("Accessibility.getFullAXTree")["nodes"]
@@ -173,10 +173,10 @@ try:
         goto("home",'.stories');click('[data-do="story"]');wait("!!document.querySelector('dialog .verifybadge')");click('dialog [data-do="close"]')
     print("PASS verified author on profile, feed item, comment, story, reels, search, chat list, message and activity at mobile and desktop sizes; real MP4 decoded",flush=True)
     cmd("Emulation.setDeviceMetricsOverride",{"width":320,"height":740,"deviceScaleFactor":1,"mobile":True})
-    for page,sel in [("home",".stories"),("explore","#searchQ"),("create","#files"),("reels",".reel"),("profile",".profilehead"),("messages","#filterRooms"),("notifications",".notice"),("settings",'[data-form="prefs"]')]:
+    for page,sel in [("home",".stories"),("explore","#searchQ"),("create/post","#files"),("reels",".reel"),("profile",".profilehead"),("messages","#filterRooms"),("notifications",".notice"),("settings",'[data-form="prefs"]')]:
         goto(page,sel);assert js("document.documentElement.scrollWidth<=innerWidth"),page
     form("prefs",{"language":"en","theme":"light"});wait("document.documentElement.dataset.theme==='light'")
-    goto("create/story",'[data-form="publish"]');form("publish",{"caption":"Browser story","rights":True});wait("!!document.querySelector('[data-card]')")
+    goto("create/story",'[data-form="publish"]');click('[data-do="composerNext"]');form("publish",{"caption":"Browser story","rights":True});wait("!!document.querySelector('[data-card]')")
     goto("home",".stories");wait("!!document.querySelector('[data-do=story]')");click("[data-do=story]");wait("!!document.querySelector('#storyStage')");click('dialog [data-do=close]')
     cmd("Emulation.setEmulatedMedia",{"features":[{"name":"prefers-reduced-motion","value":"reduce"}]})
     assert js("matchMedia('(prefers-reduced-motion: reduce)').matches")
