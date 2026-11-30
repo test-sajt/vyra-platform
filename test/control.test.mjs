@@ -11,7 +11,7 @@ test('Control Center PRO: owner-only metrics, atomic controls, and server-side f
  const owner=await user('control_owner','owner'),admin=await user('control_admin','administrator'),mod=await user('control_mod','moderator'),member=await user('control_member');
  for(const u of [admin,mod,member]){await api('staff/overview',{},u,403);await api('staff/featureBatch',{changes:{uploads:false}},u,403);}
  await api('creatorProgram',{enabled:true},member);
- const overview=await api('staff/overview',{},owner);assert.equal(overview.metrics.enabled_accounts,4);assert.equal(overview.metrics.enrolled_creators,1);assert.equal(overview.runtime.version,'3.1.1-rc.2');assert.equal(overview.features.length,9);assert.ok(!JSON.stringify(overview).includes(member.id));
+ const overview=await api('staff/overview',{},owner);assert.equal(overview.metrics.enabled_accounts,4);assert.equal(overview.metrics.enrolled_creators,1);assert.equal(overview.runtime.version,'3.1.2-rc.1');assert.equal(overview.features.length,9);assert.ok(!JSON.stringify(overview).includes(member.id));
  await api('staff/featureBatch',{changes:{uploads:false,invalid:true}},owner,400);assert.equal((await one(app.db,"SELECT enabled FROM features WHERE key='uploads'")).enabled,true);
  await api('staff/featureBatch',{changes:{uploads:false,registration:false,calls:false,recruitment:false,creator_program:false}},owner);
  await api('signup',{},null,503);await api('apply',{},null,503);await api('callIce',{},member,503);await api('signal',{type:'ring'},member,503);await api('creatorProgram',{enabled:true},member,503);assert.deepEqual(await api('creatorSpotlight',{},member),[]);

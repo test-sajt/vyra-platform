@@ -161,7 +161,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
     interval?.unref(); pushInterval?.unref();
     const startedAt=Date.now();
     let requests=0, errors=0;
-    const runtime=()=>({version:'3.1.1-rc.2',uptime_seconds:Math.floor((Date.now()-startedAt)/1000),requests,errors,rss_bytes:process.memoryUsage().rss,heap_used_bytes:process.memoryUsage().heapUsed,calls_environment_enabled:callsEnabled(),worker_enabled:worker});
+    const runtime=()=>({version:'3.1.2-rc.1',uptime_seconds:Math.floor((Date.now()-startedAt)/1000),requests,errors,rss_bytes:process.memoryUsage().rss,heap_used_bytes:process.memoryUsage().heapUsed,calls_environment_enabled:callsEnabled(),worker_enabled:worker});
     const server = http.createServer(async (req, res) => {
         requests++;
         try {
