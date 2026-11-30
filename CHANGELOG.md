@@ -1,3 +1,8 @@
+## 3.1.0-rc.1 — Product Experience Update
+
+- Media-first composer, device file selection and camera, profile hierarchy, activity, inbox and shared visual layer.
+- Upload cancellation and timeout, focused regression checks. See docs/PRODUCT-3.1.md for remaining work and verification boundaries.
+
 # VYRA changelog
 
 ## 3.0.0-rc.1 — Professional Release candidate
@@ -91,3 +96,6 @@
 - Added release/rollback gates and master roadmap.
 - No database schema or active UI/backend behavior changes. Fresh local configuration disables calls by default; existing hosted settings are not modified.
 - Pending: production backup and restore drill; real hosted smoke test; online pg dependency lock migration; secret history verification; branch and CI configuration in GitHub.
+
+## 3.1.1-rc.2
+- Premium shared visual layer, route-specific refinements, chat emoji picker and timestamp, activity grouping, composer drop zone, profile tab icons and loading skeleton. See docs/PREMIUM-3.1.1.md.

@@ -1,6 +1,8 @@
 # VYRA
+ 
+**3.1.1-rc.2:** See [premium update](docs/PREMIUM-3.1.1.md) for changes, testing and outstanding acceptance checks.
 
-**3.0.0-rc.1 release candidate:** read [release runbook](docs/RELEASE-3.0.md) and [QA gates](docs/QA-2.5.md) before deployment. Public release is not approved.
+**3.1.0-rc.1 product experience candidate:** read [3.1 changes and limitations](docs/PRODUCT-3.1.md). read [release runbook](docs/RELEASE-3.0.md) and [QA gates](docs/QA-2.5.md) before deployment. Public release is not approved.
 
 A mobile-first social platform with a persistent PostgreSQL backend, four official VYRA brand assets and owner-controlled verification. This development release runs locally without external services. Hosted sign-in, outgoing email, mobile push and calls across restrictive networks require configuration.
 
