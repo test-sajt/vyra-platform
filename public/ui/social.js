@@ -162,7 +162,7 @@ export async function display(page, arg, version) {
         html = await reels();
     else if (page === 'creator') html = await (await import('./creator.js')).creatorPage();
     else if (page === 'create')
-        html = await (await import('./studio.js')).studio(arg);
+        html = await (await import('./studio.js?v=3.1.2')).studio(arg);
     else if (page === 'settings' || page === 'staff')
         html = await (await import('./settings.js'))[page]();
     else if (page === 'messages' || page === 'room')
@@ -181,7 +181,7 @@ export async function display(page, arg, version) {
             box.scrollTop = box.scrollHeight;
     }
     if (page === 'create')
-        (await import('./studio.js')).mount();
+        (await import('./studio.js?v=3.1.2')).mount();
 }
 let savedCollection = '';
 async function profile(arg) {
