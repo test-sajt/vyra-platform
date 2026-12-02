@@ -1,3 +1,4 @@
+import {createWinterWeather} from './winter.mjs';
 import {registrationAllowed} from './release.mjs';
 import {safety} from './safety.mjs';
 import {featureEnabled,requireFeature} from './control.mjs';
@@ -130,10 +131,11 @@ async function extras(action, c) {
         return one(d, "SELECT (SELECT count(*) FROM notices WHERE recipient=$1 AND NOT seen AND NOT blocked($1,actor)) unread,(SELECT count(*) FROM messages m JOIN members s ON s.room=m.room WHERE s.uid=$1 AND m.id>s.seen AND m.created>=s.joined AND m.sender<>$1 AND NOT blocked($1,m.sender) AND NOT EXISTS(SELECT FROM members others WHERE others.room=s.room AND blocked($1,others.uid))) messages", [id]);
     }
 }
-export async function createApp({ dir = process.env.DATA_DIR || './data', worker = true, turnFetch = globalThis.fetch, analyticsFetch = globalThis.fetch, storageFetch = globalThis.fetch, storageEnv = process.env } = {}) {
+export async function createApp({ dir = process.env.DATA_DIR || './data', worker = true, turnFetch = globalThis.fetch, analyticsFetch = globalThis.fetch, storageFetch = globalThis.fetch, storageEnv = process.env, winterFetch = globalThis.fetch, winterEnv = process.env } = {}) {
     if (process.env.NODE_ENV === 'production' && (!hosted || !origin.startsWith('https://') || !process.env.DATABASE_URL))
         throw Error('Production requires Supabase Auth, DATABASE_URL and an HTTPS APP_ORIGIN.');
     const serveStatic = createStaticAssets();
+    const winterWeather = createWinterWeather({env:winterEnv,fetchWeather:winterFetch});
     const storage = createMediaStorage({env:storageEnv,request:storageFetch});
     const db = await database(dir);
     const budget = createTurnBudget(db,{turnFetch,analyticsFetch});
@@ -178,6 +180,8 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 if ((actual && actual !== origin) || req.headers['sec-fetch-site'] === 'cross-site')
                     fail(403, 'Request origin is not allowed.');
             }
+            if (path === '/api/winter-weather' && method === 'GET')
+                return json(res, await winterWeather());
             if (path === '/api/delivery-webhook' && method === 'POST')
                 return json(res, await deliveryWebhook(db, await bytes(req, 65536), req.headers));
             if (path.startsWith('/qr/') && method === 'GET') {

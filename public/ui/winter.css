@@ -1,0 +1,13 @@
+/* Decorative only: no layout changes, no pointer or accessibility interaction. */
+.vyra-winter{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:3;opacity:0;transition:opacity 800ms ease;contain:strict;isolation:isolate}
+.vyra-winter.is-snowing{opacity:1}
+.vyra-winter::before{content:'';position:absolute;inset:0;background:radial-gradient(ellipse at 0% 0%,#a9caff20,transparent 48%),radial-gradient(ellipse at 100% 0%,#bfc6ff17,transparent 45%);pointer-events:none}
+.vyra-winter-flake{position:absolute;top:-18px;left:var(--x);width:var(--size);height:var(--size);color:#edf5ff;background:currentColor;border-radius:50%;box-shadow:0 0 5px #dcecff88;opacity:var(--alpha);animation:vyra-snow-fall var(--duration) linear var(--delay) infinite;pointer-events:none}
+.vyra-winter-flake.crystal{background:none;box-shadow:none;font:normal var(--size)/1 system-ui,sans-serif;text-shadow:0 0 6px #dcecff99}
+@keyframes vyra-snow-fall{0%{transform:translate3d(0,-12px,0) rotate(0deg)}50%{transform:translate3d(var(--sway),52vh,0) rotate(95deg)}100%{transform:translate3d(var(--drift),calc(100vh + 40px),0) rotate(180deg)}}
+:root[data-theme=light] .vyra-winter-flake{color:#7898b9;box-shadow:0 0 4px #94b8de55}
+:root[data-theme=light] .vyra-winter-flake.crystal{box-shadow:none;text-shadow:none}
+@media(prefers-color-scheme:light){:root[data-theme=system] .vyra-winter-flake{color:#7898b9;box-shadow:none}}
+:root[data-motion=reduce] .vyra-winter,body:has(dialog[open]) .vyra-winter{display:none}
+body:has(dialog[open]) .vyra-winter-flake{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.vyra-winter{display:none}.vyra-winter-flake{animation:none}}
