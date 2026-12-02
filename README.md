@@ -95,3 +95,6 @@ Conversation history and search, opt-in read receipts, comment edit/delete and s
 ## Safety and support (2.4)
 
 Open **Settings → Help and safety** for tickets, appeals and private report history. Owner and Administrator can process support and appeals; Support Team handles support only. See [Safety & Support](docs/SAFETY-2.4.md) for limitations and outstanding launch gates.
+
+### Optional winter atmosphere
+See [Winter atmosphere](docs/WINTER-ATMOSPHERE.md) for regional snowfall and deployment configuration.

@@ -11,6 +11,6 @@ for (const line of template.split(/\r?\n/)) {
   const key = /^([A-Z][A-Z0-9_]*)=/.exec(line)?.[1];
   if (key) delete env[key];
 }
-const args = process.argv[2] === 'browser' ? ['scripts/browser-test.mjs'] : ['--test','test/platform.test.mjs','test/push-worker.test.mjs','test/startup.test.mjs','test/turn-budget.test.mjs','test/foundation.test.mjs','test/security.test.mjs','test/storage.test.mjs','test/performance.test.mjs','test/redesign.test.mjs','test/pioneer.test.mjs','test/social-experience.test.mjs','test/exclusive.test.mjs','test/discovery.test.mjs','test/creator.test.mjs','test/control.test.mjs','test/safety.test.mjs','test/qa.test.mjs','test/release.test.mjs','test/product-ui.test.mjs'];
+const args = process.argv[2] === 'browser' ? ['scripts/browser-test.mjs'] : ['--test','test/platform.test.mjs','test/push-worker.test.mjs','test/startup.test.mjs','test/turn-budget.test.mjs','test/foundation.test.mjs','test/security.test.mjs','test/storage.test.mjs','test/performance.test.mjs','test/redesign.test.mjs','test/pioneer.test.mjs','test/social-experience.test.mjs','test/exclusive.test.mjs','test/discovery.test.mjs','test/creator.test.mjs','test/control.test.mjs','test/safety.test.mjs','test/qa.test.mjs','test/release.test.mjs','test/product-ui.test.mjs','test/winter.test.mjs'];
 const result = spawnSync(process.execPath, args, {env,stdio:'inherit'});
 process.exit(result.status ?? 1);

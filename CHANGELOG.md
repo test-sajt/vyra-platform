@@ -102,3 +102,6 @@
 
 ## 3.1.2-rc.1
 - Copy picked media bytes before clearing Android picker, wait for selection to complete, and fall back to data URLs for photo decoding and previews. No schema or authorization changes.
+
+## Winter atmosphere add-on
+- Automatic regional snowfall, mobile-aware density, reduced-motion support, shared weather cache and automatic removal.
