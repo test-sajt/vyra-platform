@@ -8,6 +8,7 @@ export function createWinterWeather({env=process.env, fetchWeather=globalThis.fe
     const key=env.VYRA_WEATHER_API_KEY?.trim();
     return async function winter() {
         const time=now();
+        if(mode==='on') return {intensity:'medium',expiresAt:time+TTL};
         if(mode!=='auto' || !Number.isFinite(latitude) || Math.abs(latitude)>90 || !Number.isFinite(longitude) || Math.abs(longitude)>180) return {intensity:'off',expiresAt:time+TTL};
         if(time<next) return sample;
         if(pending) return pending;
