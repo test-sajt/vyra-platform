@@ -10,7 +10,9 @@ function valid(value) {
 
 async function paint() {
     const current = ++revision;
-    const state = preview || saved;
+    // Device preview takes priority over the local debug override.
+    const forced = new URLSearchParams(window.location?.search).get('snow') === '1';
+    const state = preview || (forced ? {effective:'winter', intensity:saved?.intensity || 'normal'} : saved);
     if (!state) return;
     root.dataset.season = state.effective || 'off';
     root.dataset.seasonIntensity = state.intensity;
@@ -26,7 +28,7 @@ async function paint() {
 
 function schedule() {
     clearTimeout(poll);
-    if (!document.hidden && (!saved || saved.effective !== null))
+    if (!document.hidden)
         poll = setTimeout(refresh, 300000);
 }
 
@@ -69,6 +71,11 @@ function start() {
         const old = JSON.parse(localStorage.getItem(cacheKey));
         if (!saved && valid(old)) remember(old);
     } catch {}
+    if (!saved) {
+        const month = Number(new Intl.DateTimeFormat('en', {month:'numeric', timeZone:'Europe/Belgrade'}).format(new Date()));
+        saved = {effective:seasons[Math.floor(month % 12 / 3)], intensity:'normal', v:1};
+        void paint().catch(() => {});
+    }
     void refresh();
 }
 window.addEventListener('online', refresh);
@@ -77,7 +84,4 @@ document.addEventListener('visibilitychange', () => {
     if (document.hidden) clearTimeout(poll);
     else void refresh();
 });
-requestAnimationFrame(() => {
-    if (window.requestIdleCallback) window.requestIdleCallback(start, {timeout:1200});
-    else requestAnimationFrame(start);
-});
+if (document.body) start();

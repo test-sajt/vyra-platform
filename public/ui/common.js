@@ -2,7 +2,7 @@ import {changeCacheUser,readRequest} from './session-cache.js';
 export const root = document.querySelector('#root'), dlg = document.querySelector('#dialog'), state = { me: null, lang: localStorage.getItem('vyra-lang') || 'en', page: '', version: 0 }, actions = {}, forms = {};
 export const t = (en, sr) => state.lang === 'sr' ? sr : en;
 export const e = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const iconNames = new Set(["home", "explore", "search", "create", "reels", "profile", "heart", "messages", "notifications", "settings", "about", "staff", "more", "save", "share", "comment", "close", "arrow", "up", "team", "globe", "photo", "lock", "check", "book", "phone", "camera", "back", "logout", "creator", "connections", "circles", "circle", "emoji", "upload", "clock", "grid"]);
+const iconNames = new Set(["home", "explore", "search", "create", "reels", "profile", "heart", "messages", "notifications", "settings", "about", "staff", "more", "save", "share", "comment", "close", "arrow", "up", "team", "globe", "photo", "lock", "check", "book", "phone", "camera", "back", "logout", "creator", "connections", "circles", "circle", "emoji", "upload", "clock", "grid", "mic", "pin", "play", "pause", "stop"]);
 export const ico = key => '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="/ui/icons.svg#'+(iconNames.has(key)?key:'about')+'"></use></svg>';
 export const button = (name, label, attr = '', cls = '') => '<button type="button" class="' + cls + '" data-do="' + name + '" ' + attr + '>' + label + '</button>';
 export const ib = (name, icon, label, attr = '') => button(name, ico(icon), 'aria-label="' + e(label) + '" title="' + e(label) + '" ' + attr, 'iconbtn');

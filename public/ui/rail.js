@@ -17,5 +17,5 @@ export async function fillRail(rail) {
     if (!rail.isConnected || state.me?.id !== user.id) return;
     const people=(Array.isArray(creators)?creators:[]).map(x=>x.account||x).filter(x=>x.id&&x.id!==user.id).slice(0,3);
     rail.innerHTML=seasonCover()+'<section class="rail-card"><h2>'+t('Discover people','Otkrij ljude')+'</h2>'+people.map(x=>person(x)).join('')+'<a href="#explore">'+t('Explore accounts','Istraži naloge')+' →</a></section>'+
-      (streaks.length?'<section class="rail-card"><h2>'+t('Your streaks','Tvoje serije')+'</h2>'+streaks.map(x=>'<p><a href="#room/'+e(x.id)+'">'+e(x.name)+' <span class="streak">🔥 '+e(x.count)+'</span></a></p>').join('')+'</section>':'');
+      (streaks.length?'<section class="rail-card"><h2>'+t('Your streaks','Tvoje serije')+'</h2>'+streaks.map(x=>'<p><a href="#room/'+e(x.id)+'">'+e(x.name)+' <span class="streak">🔥 '+e(x.count)+'</span></a></p>').join('')+'</section>':'') + '<footer class="rail-footer"><a href="#about">'+t('About VYRA','O platformi')+'</a><a href="#help">'+t('Help center','Pomoć')+'</a></footer>';
 }

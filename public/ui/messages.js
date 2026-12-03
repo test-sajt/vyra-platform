@@ -13,14 +13,41 @@ function inboxDate(value) {
     if(date.toDateString()===yesterday.toDateString())return t('Yesterday','Juče');
     return date.toLocaleDateString(state.lang==='sr'?'sr-Latn':'en-GB',{day:'numeric',month:'short'});
 }
-const roomCard = r => '<div class="person notice room-row '+(r.online?'peer-online ':'')+(r.story?'peer-story':'')+'" data-room-kind="'+(r.pending?'requests':r.people.length>2?'groups':'primary')+'">' + avatar(r.avatar ? { avatar: r.avatar } : other(r)[0]?.account) + '<div class="grow">' + (r.title ? '<strong>' + e(r.title) + '</strong>' : accountName(other(r)[0]?.account)) + '<small>' + e(r.pending ? t('Message request', 'Zahtev za poruke') : r.last?.body || (r.last?.mime?.startsWith('audio')?t('Voice message','Glasovna poruka'):r.last?.mime?t('Media attachment','Medijski prilog'):r.last?.gif_url?'GIF':t('Start chatting','Započni razgovor'))) + '</small></div><span class="room-meta">'+(r.streak?'<span class="streak" data-tier="'+([365,100,30,7,3,2].find(n=>r.streak.count>=n)||0)+'">🔥 '+e(r.streak.count)+(r.streak.warning?' ⏳':'')+'</span>':'')+(Number(r.unread)?'<span class="mark">'+e(r.unread)+'</span>':'')+(r.last?.created?'<time>'+e(inboxDate(r.last.created))+'</time>':'')+'</span><a class="room-open" aria-label="'+e(t('Open conversation','Otvori razgovor')+' '+title(r))+'" href="#room/'+e(r.id)+'"></a></div>';
+const roomKindOf = r => r.pending ? 'requests' : r.pair ? 'primary' : 'groups';
+function lastPreview(r) {
+    if (r.pending) return e(t('Message request','Zahtev za poruke'));
+    const last = r.last;
+    const kind = last?.mime?.split('/')[0];
+    const mediaLabels = {
+        audio:['mic',t('Voice message','Glasovna poruka')],
+        video:['reels',t('Video','Video')],
+        image:['photo',t('Photo','Fotografija')]
+    };
+    const attachment = mediaLabels[kind];
+    if (attachment) return ico(attachment[0]) + e(last.body || attachment[1]);
+    return e(last?.body || (last?.gif_url ? 'GIF' : t('Start chatting','Započni razgovor')));
+}
+function roomCard(r) {
+    const account = other(r)[0]?.account;
+    const status = [r.online && 'peer-online',r.story && 'peer-story'].filter(Boolean).join(' ');
+    const tier = [365,100,30,7,3,2].find(n => r.streak?.count >= n) || 0;
+    return '<div class="person notice room-row '+status+'" data-room-kind="'+roomKindOf(r)+'">' +
+        avatar(r.avatar ? {avatar:r.avatar} : account) + '<div class="grow">' +
+        (r.title ? '<strong>'+e(r.title)+'</strong>' : accountName(account)) +
+        '<small class="room-preview">'+lastPreview(r)+'</small></div><span class="room-meta">' +
+        (r.last?.created ? '<time>'+e(inboxDate(r.last.created))+'</time>' : '') +
+        '<span class="room-signals">'+(r.pinned ? '<span title="'+t('Pinned','Zakačeno')+'">'+ico('pin')+'</span>' : '') +
+        (r.streak ? '<span class="streak" data-tier="'+tier+'">🔥 '+e(r.streak.count)+(r.streak.warning?' ⚠':'')+'</span>' : '') +
+        (Number(r.unread) ? '<span class="mark">'+e(r.unread)+'</span>' : '') +
+        '</span></span><a class="room-open" aria-label="'+e(t('Open conversation','Otvori razgovor')+' '+title(r))+'" href="#room/'+e(r.id)+'"></a></div>';
+}
 export async function messages() {
     roomKind='all';
     const list = await api('rooms', {});
     const peerIds=list.flatMap(r=>r.pair?other(r).map(p=>p.id):[]).slice(0,16);
     const presence=peerIds.length?await api('presence',{ids:peerIds}):[];
     for(const r of list)r.online=r.pair && presence.some(p=>p.online && p.id===other(r)[0]?.id);
-    return '<div class="stack inbox-screen"><div class="sectionhead"><h2>' + t('Inbox', 'Prijemno sanduče') + '</h2>' + button('compose', ico('create') + t('New chat', 'Novi razgovor'), '', 'primary') + '</div>' + field('filter', t('Search conversations', 'Pretraži razgovore'), 'search', { required: false, attrs: 'id="filterRooms"' }) + '<div class="tabs">'+[['all',t('All','Sve')],['primary',t('Direct','Direktne')],['groups',t('Groups','Grupe')],['requests',t('Requests','Zahtevi')]].map(([k,l])=>button('filterRoomKind',l,'data-kind="'+k+'"',k==='all'?'selected':'')).join('')+'</div><div class="list" id="rooms">' + (list.length ? list.map(roomCard).join('') : empty('messages', t('No conversations yet', 'Još nema razgovora'), t('Start a conversation with someone who allows messages from you.', 'Pokreni razgovor sa osobom koja dozvoljava tvoje poruke.'))) + '</div></div>';
+    return '<div class="stack inbox-screen"><div class="sectionhead"><h2>' + t('Inbox', 'Prijemno sanduče') + '</h2>' + button('compose', ico('create') + t('New chat', 'Novi razgovor'), '', 'primary') + '</div>' + '<label class="inbox-search">'+ico('search')+'<input id="filterRooms" name="filter" type="search" aria-label="'+t('Search conversations','Pretraži razgovore')+'" placeholder="'+t('Search conversations','Pretraži razgovore')+'"></label>' + '<div class="tabs">'+[['all',t('All','Sve')],['primary',t('Direct','Direktne')],['groups',t('Groups','Grupe')],['requests',t('Requests','Zahtevi')]].map(([k,l])=>button('filterRoomKind',l+'<span class="filter-count">'+(k==='all'?list.length:list.filter(r=>roomKindOf(r)===k).length)+'</span>','data-kind="'+k+'"',k==='all'?'selected':'')).join('')+'</div><div class="list" id="rooms">' + (list.length ? list.map(roomCard).join('') : empty('messages', t('No conversations yet', 'Još nema razgovora'), t('Start a conversation with someone who allows messages from you.', 'Pokreni razgovor sa osobom koja dozvoljava tvoje poruke.'))) + '</div></div>';
 }
 actions.compose = async () => {
     chosen = new Set();
@@ -44,11 +71,31 @@ forms.newChat = async (b) => {
     close();
     await go('room/' + r.id);
 };
+function dayLabel(date) {
+    const today = new Date(), yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    if (date.toDateString() === today.toDateString()) return t('Today','Danas');
+    if (date.toDateString() === yesterday.toDateString()) return t('Yesterday','Juče');
+    return date.toLocaleDateString(state.lang === 'sr' ? 'sr-Latn' : 'en-GB', {dateStyle:'medium'});
+}
+function messageMedia(m) {
+    if (!m.media) return '';
+    if (!m.mime?.startsWith('audio/')) return media({id:m.media, mime:m.mime}, '');
+    const preload = document.documentElement.dataset.data === 'low' ? 'none' : 'metadata';
+    return '<div class="voice-note"><audio preload="'+preload+'" src="/media/'+e(m.media)+'"></audio>' +
+        ib('voicePlay','play',t('Play voice message','Pusti glasovnu poruku')) +
+        '<div class="voice-track"><button type="button" class="voice-shape" data-do="voiceWave" aria-label="'+t('Show waveform','Prikaži talasni oblik')+'"></button><input type="range" min="0" max="100" value="0" disabled aria-label="'+
+        t('Seek voice message','Pozicija snimka')+'"></div><small class="voice-time">–:––</small></div>';
+}
 const msg = (m,index,list) => {
     const mine = m.sender === state.me.id;
-    return '<article data-message="'+e(m.id)+'" class="bubble ' + ((index>0 && list[index-1].sender===m.sender && new Date(m.created)-new Date(list[index-1].created)<300000)?'grouped ':'')+(mine ? 'mine' : '') + '">' + accountName(m.account) + (m.reply ? '<small>↳ #' + m.reply + '</small>' : '') + '<p class="caption">' + e(m.body).replace(/(https?:\/\/[^\s<]+\/#item\/\d+)/g, (all) => all.startsWith(location.origin + '/#item/') ? '<a class="linkplain" href="' + all + '">' + t('Open shared post', 'Otvori deljenu objavu') + '</a>' : all) + '</p>' + (m.gif_url ? '<img loading="lazy" referrerpolicy="no-referrer" src="' + e(m.gif_url) + '" alt="GIF · GIPHY">' : '') + (m.media ? media({ id: m.media, mime: m.mime }, '') + (m.mime?.startsWith('audio/')?button('voiceWave',t('Waveform','Talasni oblik'),'','linkbtn'):'') : '') + '<small>' + new Date(m.created).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (mine && Number(m.seen) ? ' · ' + t('Seen', 'Viđeno') : '') + ' ' + e((m.reactions || []).join(' ')) + '</small>' + ib('messageOptions', 'more', t('Message options', 'Opcije poruke'), 'data-id="' + m.id + '"') + '</article>';
+    const date = new Date(m.created), previous = list[index-1];
+    const newDay = !previous || new Date(previous.created).toDateString() !== date.toDateString();
+    const divider = newDay ? '<div class="chat-day">'+e(dayLabel(date))+'</div>' : '';
+    return divider + '<article tabindex="0" data-message="'+e(m.id)+'" class="bubble ' + ((!newDay && previous.sender===m.sender && new Date(m.created)-new Date(list[index-1].created)<300000)?'grouped ':'')+(mine ? 'mine' : '') + '">' + accountName(m.account) + (m.reply ? '<small>↳ #' + m.reply + '</small>' : '') + '<p class="caption">' + e(m.body).replace(/(https?:\/\/[^\s<]+\/#item\/\d+)/g, (all) => all.startsWith(location.origin + '/#item/') ? '<a class="linkplain" href="' + all + '">' + t('Open shared post', 'Otvori deljenu objavu') + '</a>' : all) + '</p>' + (m.gif_url ? '<img loading="lazy" referrerpolicy="no-referrer" src="' + e(m.gif_url) + '" alt="GIF · GIPHY">' : '') + messageMedia(m) + '<small>' + new Date(m.created).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (mine && Number(m.seen) ? ' · ' + t('Seen', 'Viđeno') : '') + ' ' + e((m.reactions || []).join(' ')) + '</small>' + ib('messageOptions', 'more', t('Message options', 'Opcije poruke'), 'data-id="' + m.id + '"') + '</article>';
 };
 export async function room(id) {
+    sizeConversation();
     if (current?.room.id !== id) {
         reply = null;
         recorded = null;
@@ -59,7 +106,7 @@ export async function room(id) {
     const people = current.people.filter(p => p.id !== state.me.id);
     const presence = await api('presence', { ids: people.map(p => p.id) });
     const active = people.length === 1 ? presence[0] : null;
-    return '<div class="stack chat-screen"><div class="sectionhead chat-header"><a class="iconbtn" href="#messages" aria-label="'+t('Back to messages','Nazad na poruke')+'">'+ico('back')+'</a><div class="grow">' + (current.room.title ? '<h2>' + e(current.room.title) + '</h2>' : person(people[0]?.account || state.me)) + (active ? '<small class="presence '+(active.online?'online':'')+'">' + (active.online ? t('Online', 'Na mreži') : t('Last active', 'Poslednja aktivnost') + ' ' + new Date(active.last_active).toLocaleString()) + '</small>' : '') + '</div>' + (people.length === 1 && current.room.pair && !current.room.pending && state.callsEnabled !== false ? ib('callStart', 'phone', t('Private call', 'Privatan poziv')) : '') + ib('searchMessages','search',t('Search messages','Pretraži poruke')) + ib('roomSettings', 'more', t('Conversation settings', 'Podešavanja razgovora')) + '</div>' + (current.room.pending ? '<div class="panel stack"><strong>' + t('Message request', 'Zahtev za poruke') + '</strong><div class="chips">' + button('roomRequest', t('Accept', 'Prihvati'), 'data-accept="true"') + button('roomRequest', t('Decline', 'Odbij'), 'data-accept="false"') + '</div></div>' : '') + '<div class="msgs" id="msgList">' + historyMarkup() + '</div><small id="typing" aria-live="polite"></small>' + form('send', '<div id="replying"></div>' + field('body', t('Message', 'Poruka'), 'textarea', { required: false, attrs: 'maxlength="4000" id="messageBody"' }) + '<div class="chips">' + ib('chatCamera','camera',t('Take a photo','Fotografiši')) + ib('attach','photo',t('Attach media','Dodaj medije')) + ib('emojiPicker','emoji',t('Emoji','Emotikoni')) + button('voice', t('Record voice', 'Snimi glas')) + (state.gifs ? button('gifDialog', 'GIF') : '') + '</div><input name="attachment" id="attach" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,audio/webm,audio/ogg" class="hidden"><small id="attachmentStatus"></small>', ico('share')+'<span>'+t('Send', 'Pošalji')+'</span>') + '</div>';
+    return '<div class="stack chat-screen"><div class="sectionhead chat-header"><a class="iconbtn" href="#messages" aria-label="'+t('Back to messages','Nazad na poruke')+'">'+ico('back')+'</a><div class="grow">' + (current.room.title ? '<h2>' + e(current.room.title) + '</h2>' : person(people[0]?.account || state.me)) + (active ? '<small class="presence '+(active.online?'online':'')+'">' + (active.online ? t('Online', 'Na mreži') : t('Last active', 'Poslednja aktivnost') + ' ' + new Date(active.last_active).toLocaleString()) + '</small>' : '') + '</div>' + (people.length === 1 && current.room.pair && !current.room.pending && state.callsEnabled !== false ? ib('callStart', 'phone', t('Private call', 'Privatan poziv')) : '') + ib('searchMessages','search',t('Search messages','Pretraži poruke')) + ib('roomSettings', 'more', t('Conversation settings', 'Podešavanja razgovora')) + '</div>' + (current.room.pending ? '<div class="panel stack"><strong>' + t('Message request', 'Zahtev za poruke') + '</strong><div class="chips">' + button('roomRequest', t('Accept', 'Prihvati'), 'data-accept="true"') + button('roomRequest', t('Decline', 'Odbij'), 'data-accept="false"') + '</div></div>' : '') + '<div class="msgs" id="msgList">' + historyMarkup() + '</div><small id="typing" aria-live="polite"></small>' + form('send', '<div id="replying"></div>' + '<label class="chat-input"><textarea name="body" id="messageBody" rows="1" maxlength="4000" aria-label="'+t('Message','Poruka')+'" placeholder="'+t('Write a message…','Napiši poruku…')+'"></textarea></label>' + '<div class="chips">' + ib('chatCamera','camera',t('Take a photo','Fotografiši')) + ib('attach','photo',t('Attach media','Dodaj medije')) + ib('emojiPicker','emoji',t('Emoji','Emotikoni')) + ib('voice','mic',t('Record voice','Snimi glas')) + (state.gifs ? button('gifDialog', 'GIF') : '') + '</div><input name="attachment" id="attach" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,audio/webm,audio/ogg" class="hidden"><small id="attachmentStatus"></small>', ico('share')+'<span>'+t('Send', 'Pošalji')+'</span>') + '</div>';
 }
 function allMessages() { return [...olderMessages, ...(current?.messages || [])]; }
 function historyMarkup() { return (historyMore ? button('olderMessages',t('Load older messages','Učitaj starije poruke')) : '') + allMessages().map(msg).join(''); }
@@ -141,13 +188,19 @@ actions.voice = async (el) => {
     rec.onstop = () => {
         recorded = new Blob(parts, { type: rec.mimeType.split(';')[0] });
         stream.getTracks().forEach(x => x.stop());
-        el.textContent = t('Record again', 'Snimi ponovo');
+        el.innerHTML = ico('mic');
+        el.title = t('Record again','Snimi ponovo');
+        el.setAttribute('aria-label', el.title);
+        el.setAttribute('aria-pressed','false');
         const s = document.querySelector('#attachmentStatus');
         if (s)
             s.textContent = t('Voice note ready', 'Glasovna poruka je spremna');
     };
     rec.start();
-    el.textContent = t('Stop recording', 'Zaustavi snimanje');
+    el.innerHTML = ico('stop');
+    el.title = t('Stop recording','Zaustavi snimanje');
+    el.setAttribute('aria-label', el.title);
+    el.setAttribute('aria-pressed','true');
     setTimeout(() => {
         if (rec?.state === 'recording')
             rec.stop();
@@ -162,6 +215,7 @@ forms.send = async (b, f) => {
     reply = null;
     recorded = null;
     f.reset();
+    f.elements.body.style.height = '';
     document.querySelector('#attachmentStatus').textContent = '';
     document.querySelector('#replying').textContent = '';
     await update();
@@ -484,7 +538,7 @@ actions.insertEmoji=el=>{const input=document.querySelector('#messageBody');if(!
 
 let pressedBubble,holdMessage;
 document.addEventListener('pointerdown',ev=>{
-    const bubble=ev.target.closest?.('[data-message]');if(!bubble||ev.target.closest('button,a,audio,video'))return;
+    const bubble=ev.target.closest?.('[data-message]');if(!bubble||ev.target.closest('button,a,input,audio,video'))return;
     pressedBubble={bubble,x:ev.clientX,y:ev.clientY};
     holdMessage=setTimeout(()=>{if(pressedBubble?.bubble===bubble){actions.messageOptions({dataset:{id:bubble.dataset.message}});pressedBubble=null;}},550);
 });
@@ -496,4 +550,57 @@ document.addEventListener('click',ev=>{if(ev.target.matches?.('.bubble img[src^=
 dlg.addEventListener('close',()=>{if(call && !dlg.open && dlg.querySelector('[data-call]'))void end().catch(()=>clean());});
 window.addEventListener('pagehide',()=>{if(!call)return;const room=call.room;clean();fetch('/api/signal',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({room,type:'hangup',data:{}})}).catch(()=>{});});
 
-actions.voiceWave=async el=>(await import('./waveform.js')).showWave(el,el.closest('.bubble')?.querySelector('audio'));
+actions.voicePlay = async el => {
+    const audio = el.closest('.voice-note').querySelector('audio');
+    if (!audio.paused) { audio.pause(); return; }
+    for (const other of document.querySelectorAll('.voice-note audio')) if (other !== audio) other.pause();
+    await audio.play();
+    const shape = el.parentElement.querySelector('.voice-shape');
+    if (shape && document.documentElement.dataset.data !== 'low') actions.voiceWave(shape).catch(() => {});
+};
+actions.voiceWave = async el => {
+    const audio = el.closest('.voice-note')?.querySelector('audio');
+    if (audio) await (await import('./waveform.js')).showWave(el, audio);
+};
+function syncPlayer(event) {
+    const audio = event.target;
+    const note = audio.closest?.('.voice-note');
+    if (!note || audio.tagName !== 'AUDIO') return;
+    const playing = !audio.paused, seek = note.querySelector('input'), control = note.querySelector('[data-do=voicePlay]');
+    const label = playing ? t('Pause','Pauza') : t('Play voice message','Pusti glasovnu poruku');
+    if (control.getAttribute('aria-label') !== label) {
+        control.innerHTML = ico(playing ? 'pause' : 'play');
+        control.setAttribute('aria-label', label);
+        control.title = label;
+    }
+    const duration = Number.isFinite(audio.duration) ? audio.duration : Number(audio.dataset.duration) || 0;
+    seek.disabled = !duration;
+    seek.value = duration ? audio.currentTime / duration * 100 : 0;
+    const seconds = Math.floor(audio.currentTime || duration);
+    note.querySelector('.voice-time').textContent = duration || seconds ? Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0') : '–:––';
+}
+for (const type of ['play','pause','ended','timeupdate','loadedmetadata','durationchange'])
+    document.addEventListener(type, syncPlayer, true);
+document.addEventListener('input', event => {
+    const element = event.target;
+    if (element.matches('.voice-track input')) {
+        const audio = element.closest('.voice-note').querySelector('audio');
+        const duration = Number.isFinite(audio.duration) ? audio.duration : Number(audio.dataset.duration);
+        if (duration) audio.currentTime = duration * Number(element.value) / 100;
+    }
+    if (element.id === 'messageBody' && !CSS.supports('field-sizing:content')) {
+        element.style.height = 'auto';
+        element.style.height = Math.min(element.scrollHeight + 2, 112) + 'px';
+    }
+});
+function sizeConversation() {
+    const viewport = window.visualViewport;
+    if (!viewport || !document.querySelector('.page-room')) return;
+    const style = document.documentElement.style;
+    style.setProperty('--chat-vh', viewport.height + 'px');
+    style.setProperty('--chat-top', viewport.offsetTop + 'px');
+}
+window.visualViewport?.addEventListener('resize', sizeConversation);
+window.visualViewport?.addEventListener('scroll', sizeConversation);
+window.addEventListener('pageshow', sizeConversation);
+

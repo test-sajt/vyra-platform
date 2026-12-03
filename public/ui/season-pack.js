@@ -1,87 +1,105 @@
 const root = document.documentElement;
-const mobile = matchMedia('(max-width:760px)');
+const compact = matchMedia('(max-width:760px), (pointer:coarse) and (max-height:600px)');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const density = {low:.5, normal:.75, high:1};
-let state, layer, sheet, scope, observer, battery, frame, degraded, layout;
+const immersive = 'dialog[open] :is(#storyStage,.story-viewer,[data-call]), .story-viewer:not([hidden])';
+let state, layer, sheet, scope, observer, battery, layout, frame, sampled, slow, nativeReel;
 
-function stopFrameCheck() {
-    cancelAnimationFrame(frame);
-    frame = 0;
-}
-
-function watchFrames() {
-    if (frame || degraded) return;
-    let previous = 0, slow = 0;
-    function sample(time) {
-        const delta = time - previous;
-        slow = previous && delta > 24 ? slow + delta : 0;
-        previous = time;
-        if (slow >= 1000) {
-            degraded = true;
-            frame = 0;
-            sync();
-        } else frame = requestAnimationFrame(sample);
+function samplePerformance() {
+    if (sampled || frame || reduced.matches || root.dataset.motion === 'reduce') return;
+    let start, last, total = 0, misses = 0;
+    function sample(now) {
+        frame = 0;
+        if (!layer || layer.hidden) return;
+        start ??= now;
+        if (last !== undefined) {
+            total++;
+            if (now - last > 46) misses++;
+        }
+        last = now;
+        if (now - start < 1400) frame = requestAnimationFrame(sample);
+        else {
+            sampled = true;
+            slow = total > 0 && misses / total > .65;
+            if (slow) sync();
+        }
     }
     frame = requestAnimationFrame(sample);
 }
 
-function sync() {
-    if (!state) return;
-    const paused = document.hidden || reduced.matches || root.dataset.motion === 'reduce' || root.dataset.data==='low' ||
-        navigator.connection?.saveData || (battery && battery.level < .2) ||
-        document.querySelector('dialog[open], .reelstream, .story-viewer');
-    if (paused) {
-        layer?.remove();
-        layer = layout = undefined;
-        stopFrameCheck();
-        return;
-    }
-    const count = Math.floor((mobile.matches ? 24 : 48) * density[state.intensity] / (degraded ? 2 : 1));
-    const key = state.effective + count;
+function updateFlakes(count) {
+    const key = state.effective + ':' + count;
     if (layout === key) return;
     layout = key;
-    layer?.remove();
-    layer = document.createElement('div');
-    layer.className = 'season-particles';
-    layer.setAttribute('aria-hidden', 'true');
-    layer.inert = true;
+    const next = document.createElement('div');
+    next.className = 'season-particles';
+    next.inert = true;
+    next.setAttribute('aria-hidden', 'true');
     for (let i = 0; i < count; i++) {
         const p = document.createElement('i');
-        const duration = 12 + Math.random() * 13;
+        const depth = i % 3;
+        const length = 23 - depth * 6 + Math.random() * 5;
         p.style.left = (100 * (i + Math.random()) / count) + '%';
-        p.style.animationDuration = duration + 's';
-        p.style.animationDelay = -Math.random() * duration + 's';
-        p.style.setProperty('--drift', Math.round(Math.random() * 70 - 35) + 'px');
-        if (i % 7 === 0 && state.effective === 'winter') {
+        p.style.setProperty('--size', (2 + depth * 1.65 + Math.random() * 1.5).toFixed(2) + 'px');
+        p.style.setProperty('--fall', length + 's');
+        p.style.setProperty('--phase', -Math.random() * length + 's');
+        p.style.setProperty('--sway', (3 + Math.random() * 4) + 's');
+        p.style.setProperty('--drift', (9 + Math.random() * 23) + 'px');
+        p.style.setProperty('--rest', Math.random() * 100 + '%');
+        if (state.effective === 'winter' && i % 17 === 2) {
             p.className = 'crystal';
             p.textContent = '❄';
         }
-        layer.append(p);
+        next.append(p);
     }
-    document.body.prepend(layer);
-    watchFrames();
+    layer?.remove();
+    document.body.prepend(next);
+    layer = next;
+}
+
+function sync() {
+    if (!state) return;
+    const mobile = compact.matches;
+    const area = window.innerWidth * window.innerHeight;
+    const base = mobile ? Math.max(40, Math.min(60, Math.round(area / 7200))) :
+        Math.max(80, Math.min(120, Math.round(area / 12000)));
+    const economy = root.dataset.data === 'low' || navigator.connection?.saveData || battery?.level < .2;
+    const intensity = {low:.8, normal:1, high:1.2}[state.intensity];
+    const normal = Math.max(mobile ? 40 : 80, Math.min(mobile ? 60 : 120, Math.round(base * intensity)));
+    const count = Math.round(normal * (economy || slow ? .65 : 1) * (state.effective === 'winter' ? 1 : .55));
+    updateFlakes(count);
+    layer.hidden = !!(document.hidden || nativeReel?.isConnected || document.querySelector(immersive) || (document.fullscreenElement || document.webkitFullscreenElement)?.closest('.reel,.reelstream'));
+    if (layer.hidden) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+    } else samplePerformance();
 }
 
 export function show(next) {
     state = next;
     if (!scope) {
-        const active = new AbortController();
-        scope = active;
+        scope = new AbortController();
+        const signal = scope.signal;
         sheet = document.createElement('link');
         sheet.rel = 'stylesheet';
         sheet.href = '/ui/season-pack.css';
         document.head.append(sheet);
-        for (const [target, event] of [[mobile,'change'],[reduced,'change'],[navigator.connection,'change'],
-            [document,'visibilitychange'],[window,'hashchange']])
-            target?.addEventListener(event, sync, {signal:active.signal});
+        for (const [target, event] of [[compact,'change'],[reduced,'change'],[navigator.connection,'change'],
+            [document,'visibilitychange'],[document,'fullscreenchange'],[document,'webkitfullscreenchange'],[window,'pageshow'],[window,'resize']])
+            target?.addEventListener(event, sync, {signal});
+        // iPhone's native video player can bypass the document Fullscreen API.
+        document.addEventListener('webkitbeginfullscreen', event => {
+            nativeReel = event.target.closest?.('.reel');
+            sync();
+        }, {signal, capture:true});
+        document.addEventListener('webkitendfullscreen', () => { nativeReel = undefined; sync(); }, {signal, capture:true});
         observer = new MutationObserver(sync);
         observer.observe(root, {attributes:true, attributeFilter:['data-motion','data-data']});
         observer.observe(document.querySelector('#root'), {childList:true, subtree:true});
-        observer.observe(document.querySelector('#dialog'), {attributes:true, attributeFilter:['open']});
+        observer.observe(document.querySelector('#dialog'), {childList:true, subtree:true, attributes:true, attributeFilter:['open']});
         navigator.getBattery?.().then(value => {
-            if (active.signal.aborted) return;
+            if (signal.aborted) return;
             battery = value;
-            battery.addEventListener('levelchange', sync, {signal:active.signal});
+            battery.addEventListener('levelchange', sync, {signal});
             sync();
         }).catch(() => {});
     }
@@ -91,9 +109,10 @@ export function show(next) {
 export function stop() {
     scope?.abort();
     observer?.disconnect();
-    stopFrameCheck();
+    cancelAnimationFrame(frame);
     layer?.remove();
     sheet?.remove();
-    scope = state = layer = layout = sheet = battery = undefined;
-    degraded = false;
+    scope = state = layer = layout = sheet = battery = nativeReel = undefined;
+    frame = 0;
+    sampled = slow = false;
 }
