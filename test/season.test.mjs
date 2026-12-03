@@ -76,7 +76,7 @@ test('HTTP permissions, atomic audit, public cache, legacy alias and Control Cen
     assert.equal((await (await get('winter-weather')).json()).intensity,'off');
     const stub = {addEventListener() {}};
     for (const [key,value] of Object.entries({
-        document:{...stub,documentElement:{},querySelector:()=>stub},window:stub,localStorage:{getItem:()=>null},
+        document:{...stub,documentElement:{dataset:{}},querySelector:()=>stub},window:stub,localStorage:{getItem:()=>null},
         requestAnimationFrame:()=>0,HTMLElement:class {},customElements:{define() {}}
     })) {
         const before = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -129,7 +129,7 @@ test('particle depth budgets, bounded sampling, static motion, economy density a
     }
     const pack = await import('../public/ui/season-pack.js');
     const layer = () => [...children].find(el=>el.className === 'season-particles');
-    for (const [intensity,count] of [['low',40],['normal',46],['high',55]]) {
+    for (const [intensity,count] of [['low',22],['normal',25],['high',30]]) {
         pack.show({effective:'winter',intensity});
         assert.equal(layer().items.length,count);
         assert.ok(layer().inert);
@@ -137,29 +137,31 @@ test('particle depth budgets, bounded sampling, static motion, economy density a
     await Promise.resolve();
     window.innerWidth=1440; window.innerHeight=900;
     mobile.matches=false; mobile.dispatchEvent(new Event('change'));
-    assert.equal(layer().items.length,120);
+    assert.equal(layer().items.length,78);
     for (const [obj,prop,value,event] of [[battery,'level',.1,'levelchange'],[connection,'saveData',true,'change']]) {
         const old=obj[prop]; obj[prop]=value; obj.dispatchEvent(new Event(event));
-        assert.equal(layer().items.length,78);
+        assert.equal(layer().items.length,51);
         obj[prop]=old; obj.dispatchEvent(new Event(event));
-        assert.equal(layer().items.length,120);
+        assert.equal(layer().items.length,78);
     }
     // A throttled 30 Hz display retains full density and the sampler stops.
     for(let time=0;time<2000 && nextFrame;time+=33) {
         const step=nextFrame; nextFrame=null; step(time);
     }
     assert.equal(nextFrame,null);
-    assert.equal(layer().items.length,120);
+    assert.equal(layer().items.length,78);
     pack.stop();
     pack.show({effective:'winter',intensity:'high'});
     for(let time=0;time<2000 && nextFrame;time+=65) {
         const step=nextFrame; nextFrame=null; step(time);
     }
     assert.equal(nextFrame,null);
-    assert.equal(layer().items.length,78);
-    motion.matches=true; motion.dispatchEvent(new Event('change')); assert.ok(!layer().hidden);
-    viewer=true; observed(); assert.ok(layer().hidden);
-    viewer=false; document.documentElement.dataset.motion='reduce'; observed(); assert.ok(!layer().hidden);
+    assert.equal(layer().items.length,51);
+    motion.matches=true; motion.dispatchEvent(new Event('change')); assert.ok(layer().hidden); motion.matches=false;
+    viewer=true; observed(); await Promise.resolve(); assert.ok(layer().hidden);
+    viewer=false; document.documentElement.dataset.motion='reduce'; observed(); await Promise.resolve(); assert.ok(layer().hidden);
+    document.documentElement.dataset.motion='system'; document.documentElement.dataset.snow='off'; observed(); await Promise.resolve(); assert.ok(layer().hidden);
+    document.documentElement.dataset.snow='on'; observed(); await Promise.resolve(); assert.ok(!layer().hidden);
     document.hidden=true; document.dispatchEvent(new Event('visibilitychange')); assert.ok(layer().hidden);
     document.hidden=false; document.dispatchEvent(new Event('visibilitychange')); assert.ok(!layer().hidden);
     pack.stop(); assert.equal(children.size,0); assert.equal(nextFrame,null);
