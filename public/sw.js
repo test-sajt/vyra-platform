@@ -1,4 +1,4 @@
-const cache='vyra-shell-v400-frost2';
+const cache='vyra-shell-v400-homecompact1';
 const assets=cache+'-assets';
 self.addEventListener('install',e=>e.waitUntil(caches.open(cache).then(c=>c.addAll(['/offline.html','/brand/vyra-icon.webp'])).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('vyra-reads-') || (k.startsWith('vyra-shell-')&&![cache,assets].includes(k))).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

@@ -1,6 +1,7 @@
 import {virtualize} from './long-lists.js';
 import {paintLayers} from './story-layers.js';
 import {seasonCover,fillRail} from './rail.js';
+import {snowEnabled,setSnowEnabled} from './season.js';
 import {groupNotices} from './activity-utils.js';
 import {profileExtras,connectionsPage,circlesPage,circlePage} from './exclusive.js';
 import { state, root, t, e, ico, brand, button, ib, person, avatar, accountName, roleTitle, VerifiedBadge, actions, forms, field, check, form, modal, close, empty, toast, api, refresh, go, copy, dlg } from './common.js';
@@ -10,7 +11,7 @@ const link = (k, p) => '<a class="navlink ' + (k === p ? 'active' : '') + '" ari
 const headIcon = (k, c) => '<a class="iconbtn" aria-label="' + labels()[k] + '" href="#' + k + '">' + ico(k) + '<span class="counter" data-count="' + c + '"></span></a>';
 let compactSidebar = false;
 function shell(page) {
-    return '<div class="shell page-' + e(page) + (compactSidebar ? ' rail-compact' : '') + '"><aside class="side">' + brand() + '<nav>' + ['home', 'explore', 'reels', 'messages', 'notifications', 'create', 'profile'].map(k => link(k, page)).join('') + button('moreNavigation',ico('more')+'<span>'+t('More','Više')+'</span>','aria-label="'+t('More','Više')+'"','navlink more-nav') + '</nav>'+'<div class="me">' + person(state.me) + button('toggleRail',ico('back'),'aria-expanded="'+!compactSidebar+'" aria-label="'+e(t('Toggle sidebar','Promeni širinu menija'))+'"','rail-toggle iconbtn') + '</div></aside><main class="appmain"><header class="apphead">' + (page === 'home' ? brand() : '') + '<h1 class="' + (page === 'home' ? 'home-title' : '') + '">' + e(labels()[page] || 'VYRA') + '</h1><nav>' + headIcon('notifications', 'unread') + headIcon('messages', 'messages') + ib('moreNavigation','more',t('More','Više')) + '</nav></header><div class="content" id="content"><div class="page-skeleton" role="status" aria-label="' + t('Loading', 'Učitavanje') + '"><div class="sk-head"><i></i><span></span></div><div class="sk-media"></div><div class="sk-line"></div><div class="sk-line short"></div></div></div></main><aside class="edition-rail" aria-label="'+e(t('Discover','Otkrij'))+'">'+seasonCover()+'</aside><nav class="bottom">' + ['home', 'explore', 'create', 'reels', 'profile'].map(k => link(k, page)).join('') + '</nav></div>';
+    return '<div class="shell page-' + e(page) + (compactSidebar ? ' rail-compact' : '') + '"><aside class="side">' + brand() + '<nav>' + ['home', 'explore', 'reels', 'messages', 'notifications', 'create', 'profile'].map(k => link(k, page)).join('') + button('moreNavigation',ico('more')+'<span>'+t('More','Više')+'</span>','aria-label="'+t('More','Više')+'"','navlink more-nav') + '</nav>'+'<div class="me">' + person(state.me) + button('toggleRail',ico('back'),'aria-expanded="'+!compactSidebar+'" aria-label="'+e(t('Toggle sidebar','Promeni širinu menija'))+'"','rail-toggle iconbtn') + '</div></aside><main class="appmain"><header class="apphead">' + (page === 'home' ? '<div class="home-heading">'+brand()+'<h1 class="home-title">'+e(labels()[page])+'</h1></div>' : '<h1>'+e(labels()[page] || 'VYRA')+'</h1>') + '<nav>' + headIcon('notifications', 'unread') + headIcon('messages', 'messages') + ib('moreNavigation','more',t('More','Više')) + '</nav></header><div class="content" id="content"><div class="page-skeleton" role="status" aria-label="' + t('Loading', 'Učitavanje') + '"><div class="sk-head"><i></i><span></span></div><div class="sk-media"></div><div class="sk-line"></div><div class="sk-line short"></div></div></div></main><aside class="edition-rail" aria-label="'+e(t('Discover','Otkrij'))+'">'+(page==='home'?'':seasonCover())+'</aside><nav class="bottom">' + ['home', 'explore', 'create', 'reels', 'profile'].map(k => link(k, page)).join('') + '</nav></div>';
 }
 actions.toggleRail = el => {
     compactSidebar = document.querySelector('.shell').classList.toggle('rail-compact');
@@ -54,8 +55,29 @@ function grid(list) {
 }
 let mode = 'home', profileMode = 'profile', lastQuery = {}, storyList = [], timer, observer, poll;
 export const tabs = (entries, selected, action) => '<div class="tabs">' + entries.map(([k, l]) => button(action, l, attr('mode', k), k === selected ? 'selected' : '')).join('') + '</div>';
+function snowSwitch() {
+    return '<button type="button" class="snow-switch" role="switch" aria-checked="'+snowEnabled()+'" data-do="toggleSnow" '+(document.documentElement.dataset.season==='winter'?'':'hidden')+'><span aria-hidden="true">❄</span><span>'+t('Snow','Sneg')+'</span><span class="snow-track" aria-hidden="true"></span></button>';
+}
+function syncSnowSwitch() {
+    const el=document.querySelector('.snow-switch');
+    if (!el) return;
+    el.hidden=document.documentElement.dataset.season!=='winter';
+    el.setAttribute('aria-checked',String(snowEnabled()));
+}
+actions.toggleSnow=()=>{setSnowEnabled(!snowEnabled());syncSnowSwitch();};
+document.addEventListener('vyra-snow-change',syncSnowSwitch);
+async function fillHomeSuggestions(version) {
+    const host=document.querySelector('#home-suggestions'), user=state.me;
+    if (!host || !user || user.teen || user.settings?.recommendations!=='on') return;
+    const list=await api('discoveryCreators',{}).catch(()=>[]);
+    if (!host.isConnected || version!==state.version || state.me?.id!==user.id) return;
+    const people=(Array.isArray(list)?list:[]).map(x=>x.account||x).filter(x=>x.id && x.id!==user.id).slice(0,4);
+    if (!people.length) { host.innerHTML='<h3>'+t('Recommended profiles','Preporučeni profili')+'</h3><p class="subtle">'+t('No eligible creators yet. Explore accounts by name.','Još nema dostupnih kreatora. Istraži naloge po imenu.')+'</p>'; host.hidden=false; return; }
+    host.innerHTML='<h3>'+t('Recommended profiles','Preporučeni profili')+'</h3>'+people.map(x=>person(x,button('follow',t('Follow','Zaprati'),attr('id',x.id)+' data-state="true"','btn'))).join('');
+    host.hidden=false;
+}
 function noPosts() {
-    if (state.page === 'home') return empty('photo', t('Your feed starts here','Ovde počinje tvoj feed'), t('Discover people to follow and catch their next post here.','Pronađi ljude koje želiš da pratiš. Njihove nove objave videćeš ovde.'), '<a class="btn primary" href="#explore">'+t('Discover people','Otkrij ljude')+'</a>');
+    if (state.page === 'home') return empty('photo', t('Your feed starts here','Ovde počinje tvoj feed'), t('Discover people to follow and catch their next post here.','Pronađi ljude koje želiš da pratiš. Njihove nove objave videćeš ovde.'), '<a class="btn primary" href="#explore">'+t('Discover people','Otkrij ljude')+'</a>')+(state.me?.teen?'':state.me?.settings?.recommendations==='on'?'<section class="home-suggestions" id="home-suggestions" hidden></section>':'<section class="home-suggestions"><h3>'+t('Recommended profiles','Preporučeni profili')+'</h3><p class="subtle">'+t('Enable recommendations in Explore to see suggested creators.','Uključi preporuke u sekciji Istraži da vidiš predložene kreatore.')+'</p><a class="btn" href="#explore">'+t('Discovery preferences','Podešavanja preporuka')+'</a></section>');
     return empty('photo', t('No posts here yet', 'Još nema objava'), t('Published posts that you can see will appear here.', 'Ovde ćeš videti objave kojima imaš pristup.'), '<a class="btn primary" href="#explore">'+t('Explore VYRA','Istraži VYRA')+'</a>');
 }
 async function listing(q, layout = 'cards') {
@@ -129,7 +151,7 @@ function connect() {
             typingClear=setTimeout(() => { el.textContent = ''; }, 1800);
         }
     });
-    const checkIncoming = () => import('./messages.js').then(m => m.checkIncoming()).catch(() => {});
+    const checkIncoming = () => state.callsEnabled === false ? Promise.resolve() : import('./messages.js').then(m => m.checkIncoming()).catch(() => {});
     ev.addEventListener('open', checkIncoming);
     document.onvisibilitychange = () => { if (!document.hidden && state.me) checkIncoming(); };
     if (navigator.serviceWorker) navigator.serviceWorker.onmessage = ev => {
@@ -155,16 +177,17 @@ export async function display(page, arg, version) {
     clearTimeout(timer);
     observer?.disconnect();
     root.innerHTML = shell(page);
-    void fillRail(root.querySelector('.edition-rail'));
-    connect();
-    counts().catch(() => {
-    });
+    // Fetch the requested content before secondary discovery/count requests.
+    // Keep the existing event stream on subsequent routes.
+    if (page!=='home') connect();
     let html;
     if (page === 'home') {
         if (state.me.settings?.recommendations !== 'on' && mode === 'home')
             mode = 'following';
-        const [s, feed] = await Promise.all([api('feed', { mode: 'stories' }), listing({ mode })]);
-        html = '<div class="stack"><div class="home-cover">'+seasonCover()+'</div><div class="feed-welcome"><h2>'+t('Stories','Priče')+'</h2></div>' + storyRow(s) + tabs([...(state.me.settings?.recommendations === 'on' ? [['home', t('For you', 'Za tebe')]] : []), ['following', t('Following', 'Pratim')], ['favorites', t('Favorites', 'Omiljeni')]], mode, 'feedMode') + feed + '</div>';
+        const contentReady=Promise.all([api('feed', { mode: 'stories' }), listing({ mode })]);
+        connect();
+        const [s, feed] = await contentReady;
+        html = '<div class="stack"><div class="feed-welcome"><h2>'+t('Stories','Priče')+'</h2>'+snowSwitch()+'</div>' + storyRow(s) + tabs([...(state.me.settings?.recommendations === 'on' ? [['home', t('For you', 'Za tebe')]] : []), ['following', t('Following', 'Pratim')], ['favorites', t('Favorites', 'Omiljeni')]], mode, 'feedMode') + feed + '</div>';
     }
     else if (page === 'connections') html = await connectionsPage();
     else if (page === 'circles') html = await circlesPage();
@@ -191,9 +214,17 @@ export async function display(page, arg, version) {
     if (version !== state.version)
         return;
     main().innerHTML = html;
+    // Schedule non-critical work after the first content paint; do not block the feed.
+    const rail=root.querySelector('.edition-rail');
+    (globalThis.requestAnimationFrame || (callback=>setTimeout(callback,0)))(()=>setTimeout(()=>{
+        if(version!==state.version || !rail?.isConnected) return;
+        void fillRail(rail,{showSeason:page!=='home'}).catch(()=>{});
+        counts().catch(()=>{});
+        if(page==='home') void fillHomeSuggestions(version);
+    },0));
     if(globalThis.IntersectionObserver && !navigator.connection?.saveData && state.me?.settings?.data!=='low' && page==='home'){
         const nodes=[...main().querySelectorAll('.post .slide img')];
-        const upcoming=new IntersectionObserver(entries=>{for(const row of entries)if(row.isIntersecting){row.target.loading='eager';upcoming.unobserve(row.target);}},{rootMargin:'500px'});
+        const upcoming=new IntersectionObserver(entries=>{for(const row of entries)if(row.isIntersecting){row.target.loading='eager';upcoming.unobserve(row.target);}},{rootMargin:'200px'});
         nodes.forEach(node=>upcoming.observe(node));window.addEventListener('hashchange',()=>upcoming.disconnect(),{once:true});
     }
     if(page==='notifications')applyNoticeFilter();

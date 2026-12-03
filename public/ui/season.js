@@ -3,6 +3,17 @@ const seasons = ['winter', 'spring', 'summer', 'autumn'];
 const levels = ['low', 'normal', 'high'];
 const cacheKey = 'vyra-season-v1';
 let saved, preview, pack, poll, revision = 0, request;
+const snowKey = 'vyra-snow-enabled';
+function storedSnow() { try { return localStorage.getItem(snowKey) !== 'off'; } catch { return true; } }
+root.dataset.snow = storedSnow() ? 'on' : 'off';
+export function snowEnabled() { return root.dataset.snow !== 'off'; }
+export function setSnowEnabled(enabled) {
+    root.dataset.snow = enabled ? 'on' : 'off';
+    try { localStorage.setItem(snowKey, root.dataset.snow); } catch {}
+    document.dispatchEvent?.(new Event('vyra-snow-change'));
+    void paint().catch(() => {});
+}
+window.addEventListener('storage', event => { if (event.key === snowKey) setSnowEnabled(storedSnow()); });
 
 function valid(value) {
     return value?.v === 1 && (value.effective === null || seasons.includes(value.effective)) && levels.includes(value.intensity);
@@ -16,6 +27,7 @@ async function paint() {
     if (!state) return;
     root.dataset.season = state.effective || 'off';
     root.dataset.seasonIntensity = state.intensity;
+    document.dispatchEvent?.(new Event('vyra-snow-change'));
     if (!state.effective) {
         pack?.stop();
         return;

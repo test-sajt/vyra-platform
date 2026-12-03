@@ -65,9 +65,10 @@ function sync() {
     const economy = root.dataset.data === 'low' || navigator.connection?.saveData || battery?.level < .2;
     const intensity = {low:.8, normal:1, high:1.2}[state.intensity];
     const normal = Math.max(mobile ? 40 : 80, Math.min(mobile ? 60 : 120, Math.round(base * intensity)));
-    const count = Math.round(normal * (economy || slow ? .65 : 1) * (state.effective === 'winter' ? 1 : .55));
+    const winter = state.effective === 'winter';
+    const count = Math.round(normal * (economy || slow ? .65 : 1) * (winter ? (mobile ? .55 : .65) : .55));
     updateFlakes(count);
-    layer.hidden = !!(document.hidden || nativeReel?.isConnected || document.querySelector(immersive) || (document.fullscreenElement || document.webkitFullscreenElement)?.closest('.reel,.reelstream'));
+    layer.hidden = !!((winter && (root.dataset.snow === 'off' || reduced.matches || root.dataset.motion === 'reduce')) || document.hidden || nativeReel?.isConnected || document.querySelector(immersive) || (document.fullscreenElement || document.webkitFullscreenElement)?.closest('.reel,.reelstream'));
     if (layer.hidden) {
         cancelAnimationFrame(frame);
         frame = 0;
@@ -92,8 +93,14 @@ export function show(next) {
             sync();
         }, {signal, capture:true});
         document.addEventListener('webkitendfullscreen', () => { nativeReel = undefined; sync(); }, {signal, capture:true});
-        observer = new MutationObserver(sync);
-        observer.observe(root, {attributes:true, attributeFilter:['data-motion','data-data']});
+        // Coalesce DOM bursts and avoid layout/particle work on every mutation.
+        let queued = false;
+        observer = new MutationObserver(() => {
+            if (queued) return;
+            queued = true;
+            queueMicrotask(() => { queued = false; if (!signal.aborted) sync(); });
+        });
+        observer.observe(root, {attributes:true, attributeFilter:['data-motion','data-data','data-snow']});
         observer.observe(document.querySelector('#root'), {childList:true, subtree:true});
         observer.observe(document.querySelector('#dialog'), {childList:true, subtree:true, attributes:true, attributeFilter:['open']});
         navigator.getBattery?.().then(value => {
