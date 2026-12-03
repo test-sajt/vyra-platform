@@ -12,6 +12,6 @@ for(const lang of ['en','sr'])test(`landing ${lang}: real navigation, no founder
 });
 test('redesign CSS loaded last and supports reduced motion, small screens and both themes',async()=>{
  const html=await readFile('public/index.html','utf8');const css=await readFile('public/ui/redesign.css','utf8');
- assert.ok(html.indexOf('/ui/redesign.css')>html.indexOf('/ui/style.css'));
+ assert.ok(html.includes('/ui/app.css') && html.indexOf('/ui/app.css')>html.indexOf('/ui/tokens.css'));
  for(const token of ['prefers-reduced-motion','data-motion=reduce','data-theme=light','max-width:360px','max-width:650px'])assert.ok(css.includes(token));
 });

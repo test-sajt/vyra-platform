@@ -10,7 +10,7 @@ export async function account(d, id, target) {
     p.exclusive = p.allowed ? await identityDetails(d,id,p.account.id) : null;
     return p;
 }
-const card = `SELECT x.*, ${names} account,coalesce((SELECT jsonb_agg(${brief.replaceAll('p.', 'co.')}) FROM collaborations col JOIN profiles co ON co.id=col.member WHERE col.post=x.id AND col.accepted AND NOT blocked($1,co.id)),'[]'::jsonb) collaborators,coalesce((SELECT jsonb_agg(jsonb_build_object('id',m.id,'mime',m.mime,'thumbnail',m.thumb IS NOT NULL) ORDER BY t.seq) FROM post_media t JOIN media m ON m.id=t.media WHERE t.post=x.id),'[]'::jsonb) media,
+const card = `SELECT x.*, (SELECT doc FROM story_overlays WHERE post=x.id) layers, ${names} account,coalesce((SELECT jsonb_agg(${brief.replaceAll('p.', 'co.')}) FROM collaborations col JOIN profiles co ON co.id=col.member WHERE col.post=x.id AND col.accepted AND NOT blocked($1,co.id)),'[]'::jsonb) collaborators,coalesce((SELECT jsonb_agg(jsonb_build_object('id',m.id,'mime',m.mime,'thumbnail',m.thumb IS NOT NULL,'width',m.width,'height',m.height,'color',m.color,'blur',m.blur,'widths',(SELECT jsonb_agg(w ORDER BY w) FROM media_variants WHERE media=m.id)) ORDER BY t.seq) FROM post_media t JOIN media m ON m.id=t.media WHERE t.post=x.id),'[]'::jsonb) media,
 CASE WHEN NOT x.hide_likes OR x.author=$1 THEN (SELECT count(*) FROM reactions WHERE post=x.id AND kind='like' AND NOT blocked($1,actor)) END likes,
 (SELECT count(*) FROM comments WHERE post=x.id AND NOT blocked($1,author)) comments,
 (SELECT count(*) FROM reactions WHERE post=x.id AND kind='view') views,
@@ -67,6 +67,7 @@ export async function feed(d, id, b) {
     const term = str(b.q, 100);
     return rows(d, card + ` AND (${clause}) AND (${tier},x.id)<=($6::int,$2::bigint-1) AND ($3::uuid IS NULL OR p.id=$3 OR ($7::boolean AND EXISTS(SELECT FROM collaborations co WHERE co.post=x.id AND co.member=$3 AND co.accepted))) AND ($4::text='' OR $5::boolean OR x.caption ILIKE '%'||$4||'%' OR x.extras->>'audio' ILIKE '%'||$4||'%') ORDER BY ${tier} DESC,x.id DESC LIMIT 20`, [id, number(b.cursor || '999999999999999999'), target, term, ['tagged', 'saved'].includes(mode), previous, mode === 'profile']);
 }
+import {validateLayers} from './story-layers.mjs';
 export async function social(action, c) {
     const { d, b, me } = c, id = me.id;
     if (action === 'profile')
@@ -150,7 +151,8 @@ export async function social(action, c) {
                 return prev;
         }
         const kind = choice(b.kind, ['post', 'story', 'reel']), caption = str(b.caption, 2200), media = Array.isArray(b.media) ? b.media.map(identifier) : [];
-        if (media.length > 10 || new Set(media).size !== media.length || (!media.length && (kind !== 'story' || !caption)))
+        const layers=kind==='story' && b.layers ? await validateLayers(d,id,b.layers) : null;
+        if (media.length > 10 || new Set(media).size !== media.length || (!media.length && (kind !== 'story' || (!caption && !layers?.items.length))))
             fail(400, 'Select media or write a text story.');
         if (!(await one(d, 'SELECT enabled FROM features WHERE key=$1', [{ post: 'posts', story: 'stories', reel: 'reels' }[kind]]))?.enabled)
             fail(503, 'This publishing format is temporarily paused.');
@@ -175,6 +177,7 @@ export async function social(action, c) {
             }
         }
         await d.query("UPDATE posts SET extras=jsonb_set(extras,'{tags}',$2::jsonb),sensitive=$3 WHERE id=$1", [x.id, JSON.stringify(tags), b.sensitive === true]);
+        if(layers) await d.query('INSERT INTO story_overlays(post,doc,v) VALUES($1,$2,1)',[x.id,layers]);
         if (request)
             await d.query('INSERT INTO publish_requests VALUES($1,$2,$3)', [id, request, x.id]);
         return x;
@@ -254,12 +257,14 @@ export async function social(action, c) {
         const a = str(b.answer, 200, true);
         if (!x.extras.prompt || (x.extras.options?.length && !x.extras.options.includes(a)))
             fail(400, 'Choose a valid answer.');
+        if(x.extras.options?.length) await d.query('INSERT INTO story_votes VALUES($1,$2,$3) ON CONFLICT(post,voter) DO UPDATE SET option_index=excluded.option_index',[x.id,id,x.extras.options.indexOf(a)]);
         await d.query('INSERT INTO story_answers VALUES($1,$2,$3) ON CONFLICT(post,actor) DO UPDATE SET answer=excluded.answer', [x.id, id, a]);
         return { ok: true };
     }
     if (action === 'drafts')
         return rows(d, 'SELECT * FROM drafts WHERE actor=$1 ORDER BY id DESC LIMIT 50', [id]);
     if (action === 'draft') {
+        if(!b.remove && b.body?.layers)b.body.layers=await validateLayers(d,id,b.body.layers);
         if (b.remove)
             await d.query('DELETE FROM drafts WHERE id=$1 AND actor=$2', [number(b.remove), id]);
         else

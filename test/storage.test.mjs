@@ -18,7 +18,9 @@ function mock(){
         if(init.method==='POST') { if(failPut) return new Response('',{status:503}); assert.equal(init.headers['x-upsert'],'false'); objects.set(id,Buffer.from(init.body)); return Response.json({Key:id}); }
         if(init.method==='DELETE') { for(const key of JSON.parse(init.body).prefixes) objects.delete(key);return Response.json([]); }
         if(!objects.has(id)) return new Response('',{status:404});
-        const b=Buffer.from(objects.get(id));if(corrupt)b[0]^=1;return new Response(b);
+        const b=Buffer.from(objects.get(id));if(corrupt)b[0]^=1;
+        if(init.headers.Range){const [,start,end]=/^bytes=(\d+)-(\d+)$/.exec(init.headers.Range);return new Response(b.subarray(+start,+end+1),{status:206,headers:{'Content-Range':'bytes '+start+'-'+end+'/'+b.length}});}
+        return new Response(b);
     };
     return {objects,calls,request,public:v=>isPublic=v,failPut:v=>failPut=v,corrupt:v=>corrupt=v};
 }

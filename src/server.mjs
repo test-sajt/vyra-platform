@@ -9,7 +9,8 @@ import {pioneerStatus, ownPioneer, pioneerVisibility} from './pioneer.mjs';
 import { qr, transcode, deliveryWebhook, pushReady, pushJobs, subscribe, testPush } from './integrations.mjs';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { createStaticAssets } from './static-assets.mjs';
+import {serveMedia,storeVariant} from './media-delivery.mjs';
+import {assetCatalog} from './asset-catalog.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, extname, resolve, sep } from 'node:path';
 import { database, one, rows, fail, rate, roles, config, choice, str, identifier, hash, matches, notify } from './core.mjs';
@@ -55,7 +56,7 @@ async function extras(action, c) {
     }
     if (action === 'settings') {
         const old = me.settings || {}, next = { ...old };
-        const options = { theme: ['dark', 'light', 'system'], language: ['en', 'sr'], messages: ['followers', 'requests', 'anyone'], motion: ['system', 'reduce'], autoplay: ['on', 'off'], data: ['normal', 'low'], recommendations: ['on', 'off'], emailNotices: ['on', 'off'], notices: ['on', 'off'], activity: ['on', 'off'], readReceipts: ['on','off'], tags: ['following', 'everyone', 'off'], mentions: ['following', 'everyone', 'off'], comments: ['audience', 'following', 'off'], sensitive: ['limit', 'show'], storyAudience: ['followers', 'close'] };
+        const options = { theme: ['dark', 'light', 'system'], language: ['en', 'sr'], messages: ['followers', 'requests', 'anyone'], motion: ['system', 'reduce'], autoplay: ['on', 'off'], data: ['normal', 'low'], recommendations: ['on', 'off'], emailNotices: ['on', 'off'], notices: ['on', 'off'], activity: ['on', 'off'], streaks:['on','off'], readReceipts: ['on','off'], tags: ['following', 'everyone', 'off'], mentions: ['following', 'everyone', 'off'], comments: ['audience', 'following', 'off'], sensitive: ['limit', 'show'], storyAudience: ['followers', 'close'] };
         for (const [k, v] of Object.entries(b)) {
             if (k === 'breakMinutes') {
                 if (!Number.isInteger(v) || v < 0 || v > 180)
@@ -134,9 +135,11 @@ async function extras(action, c) {
 export async function createApp({ dir = process.env.DATA_DIR || './data', worker = true, turnFetch = globalThis.fetch, analyticsFetch = globalThis.fetch, storageFetch = globalThis.fetch, storageEnv = process.env } = {}) {
     if (process.env.NODE_ENV === 'production' && (!hosted || !origin.startsWith('https://') || !process.env.DATABASE_URL))
         throw Error('Production requires Supabase Auth, DATABASE_URL and an HTTPS APP_ORIGIN.');
-    const serveStatic = createStaticAssets();
+
     const storage = createMediaStorage({env:storageEnv,request:storageFetch});
     const db = await database(dir);
+    const buildAssets=async()=>assetCatalog(root,await rows(db,'SELECT name,mime,bytes FROM brand_assets'));
+    let serveStatic=await buildAssets();
     const budget = createTurnBudget(db,{turnFetch,analyticsFetch});
     const pollBudget=()=>budget.poll().catch(()=>console.error('TURN budget worker failed'));
     const budgetInterval=worker?setInterval(pollBudget,15000):null;
@@ -162,7 +165,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
     interval?.unref(); pushInterval?.unref();
     const startedAt=Date.now();
     let requests=0, errors=0;
-    const runtime=()=>({version:'3.1.2-rc.1',uptime_seconds:Math.floor((Date.now()-startedAt)/1000),requests,errors,rss_bytes:process.memoryUsage().rss,heap_used_bytes:process.memoryUsage().heapUsed,calls_environment_enabled:callsEnabled(),worker_enabled:worker});
+    const runtime=()=>({version:'4.0.0-rc.1',uptime_seconds:Math.floor((Date.now()-startedAt)/1000),requests,errors,rss_bytes:process.memoryUsage().rss,heap_used_bytes:process.memoryUsage().heapUsed,calls_environment_enabled:callsEnabled(),worker_enabled:worker});
     const server = http.createServer(async (req, res) => {
         requests++;
         try {
@@ -173,7 +176,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
             res.setHeader('Referrer-Policy', 'no-referrer');
             res.setHeader('Cache-Control', 'no-store');
             res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
-            res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.giphy.com; media-src 'self' blob:; connect-src 'self' " + (hosted ? new URL(process.env.SUPABASE_URL).origin : '') + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
+            res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self'; img-src 'self' data: blob: https://*.giphy.com; media-src 'self' blob:; connect-src 'self' " + (hosted ? new URL(process.env.SUPABASE_URL).origin : '') + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
             if (method === 'POST') {
                 const actual = req.headers.origin;
                 if ((actual && actual !== origin) || req.headers['sec-fetch-site'] === 'cross-site')
@@ -238,26 +241,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 const { me } = await identity(db, req);
                 if (!me)
                     fail(401, 'Sign in to view media.');
-                const m = await allowedMedia(db, me.id, path.slice(7)), thumbnail = path.startsWith('/thumb/');
-                if (thumbnail && !m.thumb)
-                    fail(404, 'Thumbnail unavailable.');
-                const buf = await readMedia(storage,m,thumbnail);
-                res.setHeader('Content-Type', thumbnail ? 'image/jpeg' : m.mime);
-                res.setHeader('Accept-Ranges', 'bytes');
-                const match = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
-                if (match) {
-                    const start = Number(match[1]), end = Math.min(buf.length - 1, match[2] ? Number(match[2]) : buf.length - 1);
-                    if (start > end) {
-                        res.writeHead(416, { 'Content-Range': 'bytes */' + buf.length });
-                        res.end();
-                        return;
-                    }
-                    res.writeHead(206, { 'Content-Range': 'bytes ' + start + '-' + end + '/' + buf.length, 'Content-Length': end - start + 1 });
-                    res.end(buf.subarray(start, end + 1));
-                }
-                else
-                    res.end(buf);
-                return;
+                return await serveMedia(db,storage,req,res,me.id,path);
             }
             if (path.startsWith('/api/')) {
                 const action = path.substring(5);
@@ -274,6 +258,13 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 if (action === 'bootstrap' && method === 'GET') {
                     const values = Object.fromEntries((await rows(db, "SELECT key,value FROM config WHERE key IN ('positions','about','maintenance')")).map(r=>[r.key,r.value]));
                     return json(res, { pioneer: await pioneerStatus(db), myPioneer: ctx.me ? await ownPioneer(db,ctx.me.id) : null, me: ctx.me, gifs: Boolean(process.env.GIPHY_API_KEY), vapid: pushReady() ? process.env.VAPID_PUBLIC_KEY : null, positions: values.positions ?? roles, allPositions: roles, about: values.about ?? {}, hosted: hosted ? { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_PUBLISHABLE_KEY } : null, registrationEnabled: registrationAllowed() && await featureEnabled(db,'registration'), callsEnabled: callsEnabled() && await featureEnabled(db,'calls'), maintenance: values.maintenance ?? false });
+                }
+                if (method==='GET' && ['feed','profile'].includes(action)) {
+                    if(!ctx.me)fail(401,'Sign in to continue.');
+                    if(!['owner','administrator'].includes(ctx.me.role) && await config(db,'maintenance',false))fail(503,'Maintenance.');
+                    const b=Object.fromEntries(new URL(req.url,'http://local').searchParams);
+                    const value=await db.transaction(d=>social(action,{...ctx,b,d}));
+                    return json(res,value);
                 }
                 if (method !== 'POST')
                     fail(405, 'Use POST.');
@@ -292,6 +283,12 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                     await rate(db, ctx.me.id + action, 5, 60);
                 else if (['publish', 'message', 'comment', 'upload', 'report', 'openRoom', 'messageSearch'].includes(action))
                     await rate(db, ctx.me.id + action, 60, 10);
+                if (action === 'variant') {
+                    await requireFeature(db,'uploads');
+                    await rate(db,'variant:'+ctx.me.id,300,10);
+                    const query=new URL(req.url,'http://local').searchParams;
+                    return json(res,await storeVariant(db,storage,ctx.me.id,query.get('id'),Number(query.get('w')),type,await bytes(req,1024*1024),query));
+                }
                 if (action === 'upload') {
                     await requireFeature(db,'uploads');
                     const raw = await bytes(req, 24 * 1024 * 1024);
@@ -313,6 +310,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                         await d.query('INSERT INTO brand_assets VALUES($1,$2,$3) ON CONFLICT(name) DO UPDATE SET bytes=excluded.bytes', [name, type, buf]);
                         await d.query('INSERT INTO admin_audit(actor,action,target) VALUES($1,$2,$3)', [ctx.me.id, 'replace artwork', name]);
                     });
+                    serveStatic=await buildAssets();
                     return json(res, { ok: true });
                 }
                 if (type !== 'application/json')
@@ -401,16 +399,8 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                     return;
                 }
             }
-            const file = resolve(root, '.' + (path === '/' ? '/index.html' : path));
-            if (!file.startsWith(resolve(root) + sep) || !formats[extname(file)])
-                fail(404, 'File unavailable.');
-            if (/^\/ui\/[a-z0-9-]+\.(?:js|css)$/.test(path))
-                return await serveStatic(req,res,file,formats[extname(file)]);
-            const data = await readFile(file);
-            res.setHeader('Content-Type', formats[extname(file)]);
-            if (path.startsWith('/brand/'))
-                res.setHeader('Cache-Control', 'public,max-age=0,must-revalidate');
-            res.end(method === 'HEAD' ? undefined : data);
+            if (serveStatic(req,res,path)) return;
+            fail(404,'File unavailable.');
         }
         catch (e) {
             if (res.headersSent) {

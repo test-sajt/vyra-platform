@@ -1,3 +1,4 @@
+import {sweepStreaks} from './streaks.mjs';
 import {saveSeason, seasonDashboard} from './season.mjs';
 import {safetyStaff} from './safety.mjs';
 import {featureKeys,controlOverview,requireFeature} from './control.mjs';
@@ -15,7 +16,9 @@ export async function apply(d, b) {
     await d.query('INSERT INTO delivery(id,application,recipient,subject,html) VALUES($1,$2,$3,$4,$5)', [uuid(), id, process.env.RECRUITMENT_EMAIL || '', '[VYRA Recruitment] New Application — ' + position, html]);
     return { id, stored: true };
 }
+let nextStreakSweep=0;
 export async function jobs(db, send = fetch) {
+    if(Date.now()>=nextStreakSweep){nextStreakSweep=Date.now()+15*60*1000;await db.transaction(sweepStreaks);}
     await db.exec('UPDATE profiles SET suspended=false,suspension_until=NULL WHERE suspended AND suspension_until<=now()');
     await db.query("DELETE FROM applications WHERE created < now()-$1::int*interval '1 day'", [Math.max(1, Number(process.env.RETENTION_DAYS) || 90)]);
     await db.exec("DELETE FROM tokens WHERE expires<now(); DELETE FROM sessions WHERE expires<now(); DELETE FROM rate_limits WHERE expires<now(); DELETE FROM delivery WHERE application IS NULL AND notice IS NULL AND created<now()-interval '30 minutes'");

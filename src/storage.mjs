@@ -45,6 +45,14 @@ export function createMediaStorage({env=process.env, request=globalThis.fetch}={
             if (!r.ok) fail(503,'Media storage upload failed.');
             await r.body?.cancel().catch(()=>{});
         },
+        async range(id,start,end,total) {
+            const r=await call('/object/authenticated/'+bucket+'/'+identifier(id),{headers:{Range:'bytes='+start+'-'+end}});
+            if(r.status!==206||r.headers.get('content-range')!=='bytes '+start+'-'+end+'/'+total){await r.body?.cancel();fail(503,'Storage range unavailable.');}
+            const reader=r.body.getReader(),parts=[];let length=0;
+            try{for(;;){const {done,value}=await reader.read();if(done)break;length+=value.length;if(length>end-start+1)fail(503,'Invalid range size.');parts.push(value);}}
+            catch(err){await reader.cancel().catch(()=>{});throw err;}
+            return Buffer.concat(parts,length);
+        },
         async get(id,expected) {
             if (!Number.isSafeInteger(expected) || expected < 1 || expected > MAX_MEDIA_BYTES) fail(503,'Invalid stored media size.');
             const r=await call('/object/authenticated/'+bucket+'/'+identifier(id));
@@ -73,7 +81,7 @@ export function createMediaStorage({env=process.env, request=globalThis.fetch}={
 async function lock(d) { await d.query('UPDATE media_storage_guard SET revision=revision+1 WHERE id=1'); }
 export async function usage(d) {
     const r=await one(d, `SELECT
-      (SELECT coalesce(sum(coalesce(octet_length(payload),0)::bigint+coalesce(octet_length(thumb),0)),0) FROM media) database_media_bytes,
+      (SELECT coalesce(sum(coalesce(octet_length(payload),0)::bigint+coalesce(octet_length(thumb),0)),0) FROM media)+(SELECT coalesce(sum(bytes),0) FROM media_variants) database_media_bytes,
       (SELECT coalesce(sum(bytes),0) FROM media_storage_objects) storage_reserved_bytes,
       (SELECT count(*) FROM media_storage_objects WHERE state<>'live') storage_pending_cleanup,
       (SELECT count(*) FROM media WHERE storage_key IS NOT NULL) external_media_count,

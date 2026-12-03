@@ -1,5 +1,7 @@
 # VYRA
 
+**4.0.0-rc.1** · [Redesign, verification and deployment notes](docs/REDESIGN-4.0.md).
+
 **3.1.2-rc.1:** Android media-picker hotfix; see [Media hotfix](docs/MEDIA-HOTFIX-3.1.2.md).
  
 **3.1.1-rc.2:** See [premium update](docs/PREMIUM-3.1.1.md) for changes, testing and outstanding acceptance checks.

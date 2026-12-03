@@ -27,7 +27,8 @@ test('public assets compress and revalidate without caching private responses',a
   const cached=await get('/ui/supabase.js',{'Accept-Encoding':'gzip','If-None-Match':'W/'+tag});assert.equal(cached.status,304);assert.equal((await cached.arrayBuffer()).byteLength,0);
   const variant=await get('/ui/supabase.js',{'Accept-Encoding':'gzip;q=0','If-None-Match':tag});assert.equal(variant.status,200);assert.equal(variant.headers.get('content-encoding'),null);await variant.arrayBuffer();
   const head=await get('/ui/supabase.js',{'Accept-Encoding':'gzip'},'HEAD');assert.equal(Number(head.headers.get('content-length')),compressed.length);assert.equal((await head.arrayBuffer()).byteLength,0);
-  for(const path of ['/','/sw.js','/api/bootstrap','/media/invalid','/thumb/invalid']){const r=await get(path,{'If-None-Match':'*','Accept-Encoding':'gzip'});assert.notEqual(r.status,304);assert.equal(r.headers.get('cache-control'),'no-store');await r.arrayBuffer();}
+  for(const path of ['/','/sw.js','/manifest.webmanifest']){const r=await get(path);assert.equal(r.headers.get('cache-control'),'no-cache');assert.ok(r.headers.get('etag'));assert.equal((await get(path,{'If-None-Match':r.headers.get('etag')})).status,304);}
+  for(const path of ['/api/bootstrap','/media/invalid','/thumb/invalid']){const r=await get(path,{'If-None-Match':'*','Accept-Encoding':'gzip'});assert.notEqual(r.status,304);assert.equal(r.headers.get('cache-control'),'no-store');await r.arrayBuffer();}
   const indexes=await rows(app.db,"SELECT indexname FROM pg_indexes WHERE indexname IN ('notices_unread_recipient','reactions_actor_kind_post','sessions_uid_expires','boundaries_reverse','collaborations_member_accepted','drafts_actor_id','posts_live_kind_id')");assert.equal(indexes.length,7);
  }finally{if(app)await app.close();await rm(dir,{recursive:true,force:true});}
 });

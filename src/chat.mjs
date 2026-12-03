@@ -1,3 +1,4 @@
+import {recordSend,currentStreak} from './streaks.mjs';
 import {featureEnabled,requireFeature} from './control.mjs';
 import { callsEnabled } from './turn.mjs';
 import { gif } from './gifs.mjs';
@@ -61,7 +62,7 @@ export async function chat(action, c) {
         }
         return room;
     }
-    if (action === 'rooms') {
+    if (action === 'rooms' || action === 'myStreaks') {
         const list = await rows(d, 'SELECT room FROM members WHERE uid=$1 ORDER BY pinned DESC,(SELECT max(id) FROM messages WHERE room=members.room) DESC NULLS LAST LIMIT 100', [id]);
         const out = [];
         for (const x of list) {
@@ -75,9 +76,16 @@ export async function chat(action, c) {
                 throw e;
             }
             const people = await participants(d, id, r.id);
-            const last = await one(d, 'SELECT body,created FROM messages WHERE room=$1 AND created>=$2 ORDER BY id DESC LIMIT 1', [r.id,r.joined]);
+            const last = await one(d, 'SELECT m.body,m.created,f.mime,m.gif_url FROM messages m LEFT JOIN media f ON f.id=m.media WHERE m.room=$1 AND m.created>=$2 ORDER BY m.id DESC LIMIT 1', [r.id,r.joined]);
             const { unread } = await one(d, 'SELECT count(*) unread FROM messages WHERE room=$1 AND id>$2 AND sender<>$3 AND created>=$4', [r.id, r.seen, id,r.joined]);
-            out.push({ ...r, people, last, unread });
+            const streak=r.pair && !r.pending && me.settings?.streaks!=='off' ? await currentStreak(d,r.id) : null;
+            if(action==='myStreaks'){
+                if(streak)out.push({id:r.id,name:people.find(p=>p.id!==id)?.account.name,count:streak.count});
+            }else {
+                const peer=people.find(p=>p.id!==id);
+                const story=r.pair && peer && await one(d,"SELECT id FROM posts x WHERE author=$2 AND kind='story' AND NOT archived AND published BETWEEN now()-interval '24 hours' AND now() AND visible($1,x) LIMIT 1",[id,peer.id]);
+                out.push({...r,people,last,unread,streak,story:!!story});
+            }
         }
         return out;
     }
@@ -149,7 +157,8 @@ export async function chat(action, c) {
         const reply = b.reply ? number(b.reply) : null;
         if (reply && !await one(d, 'SELECT FROM messages WHERE id=$1 AND room=$2 AND created>=$3 AND NOT blocked($4,sender)', [reply, r.id,r.joined,id]))
             fail(400, 'Invalid reply.');
-        const m = await one(d, 'INSERT INTO messages(room,sender,body,media,reply,gif_url) VALUES($1,$2,$3,$4,$5,$6) RETURNING id', [r.id, id, body, media, reply, gifUrl]);
+        const m = await one(d, 'INSERT INTO messages(room,sender,body,media,reply,gif_url) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,created', [r.id, id, body, media, reply, gifUrl]);
+        if(!b.forwardFrom) await recordSend(d,r,people,id,m,media);
         for (const p of people.filter(p => p.id !== id && !p.muted))
             await notify(d, p.id, id, 'message', r.id);
         ping('chat', {});

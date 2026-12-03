@@ -134,6 +134,14 @@ try:
     click(card+" button")
     wait("document.querySelector('vyra-season-control [data-season-audit]').innerText.includes('browser_owner')")
     assert direct("staff/dashboard",{})["season"]["mode"]=="winter"
+    for width,height in [(320,568),(360,800),(390,844),(412,915),(768,1024),(1440,900)]:
+        cmd("Emulation.setDeviceMetricsOverride",{"width":width,"height":height,"deviceScaleFactor":1,"mobile":width<761})
+        goto("home",".home-cover")
+        wait("document.documentElement.dataset.season==='winter'")
+        assert js("document.documentElement.scrollWidth<=innerWidth"),("winter home",width)
+        assert js("matchMedia('(min-width:1024px)').matches === (getComputedStyle(document.querySelector('.edition-rail')).display!=='none')")
+        if width in [412,1440]:screenshot("winter-home-"+str(width))
+    goto("staff","vyra-season-control")
     click(card+' input[name=mode][value=off] + span');click(card+" button")
     wait("document.documentElement.dataset.season==='off' && !document.querySelector('.season-particles,link[href*=season-pack]')")
     click(card+' input[name=mode][value=auto] + span');click(card+" button")
@@ -141,10 +149,10 @@ try:
     cmd("Emulation.setDeviceMetricsOverride",{"width":320,"height":740,"deviceScaleFactor":1,"mobile":True})
     print("PASS owner device preview, save, audit and Off at responsive widths",flush=True)
     goto("staff","#verificationList");form("accountSearch",{"q":"browser_creator","filter":"all"})
-    wait("document.querySelector('#verificationList').innerText.includes('browser_creator') && !document.querySelector('#verificationList').innerText.includes('browser_owner')")
+    wait("document.querySelector('#verificationList')?.innerText.includes('browser_creator') && !document.querySelector('#verificationList')?.innerText.includes('browser_owner')")
     click('#verificationList [data-do="manageUser"]');form("role",{"role":"senior_developer"});wait("!!document.querySelector('.staff-member .staff-title-senior_developer')")
-    click('[data-do="staffGroup"][data-group="developers"]');wait("document.querySelector('.staff-directory h3').innerText.includes('(1)')")
-    click('.staff-member [data-do="directoryRemove"]');form("role",{});wait("document.querySelector('.staff-directory h3').innerText.includes('(0)')")
+    click('[data-do="staffGroup"][data-group="developers"]');wait("document.querySelector('.staff-directory h3')?.innerText.includes('(1)')")
+    click('.staff-member [data-do="directoryRemove"]');form("role",{});wait("document.querySelector('.staff-directory h3')?.innerText.includes('(0)')")
     print("PASS owner staff directory assignment, count and revocation",flush=True)
     click('#verificationList [data-do="verifyDialog"]');form("verification",{"reason":"Browser acceptance"});wait("!!document.querySelector('#verificationList .verifybadge')")
     direct("edit",{"private":False})
@@ -176,9 +184,16 @@ try:
     for width in [320,1366]:
         cmd("Emulation.setDeviceMetricsOverride",{"width":width,"height":820,"deviceScaleFactor":1,"mobile":width<768})
         for dest,selector in [("profile/"+creator_id,".profilehead .verifybadge"),("item/"+str(posted[0]),".posthead .verifybadge"),("explore","#results .verifybadge"),("messages","#rooms .verifybadge"),("room/"+room,".bubble .verifybadge"),("notifications",".notice .verifybadge"),("reels",".reelinfo .verifybadge")]:
-            goto(dest,selector)
-            wait("document.querySelector("+json.dumps(selector+" img")+").src.endsWith('/brand/vyra-verified.png')")
+            if dest=="explore":
+                goto(dest,"#searchQ")
+                form("search",{"q":"browser_creator"})
+                wait("!!document.querySelector('#results .verifybadge')")
+            else:
+                goto(dest,selector)
+            wait("document.querySelector("+json.dumps(selector+" img")+").src.includes('/brand/vyra-verified.png')")
             assert js("document.documentElement.scrollWidth<=innerWidth"),dest
+        wait("!!document.querySelector('.reel video').getAttribute('src')")
+        cmd("Runtime.evaluate",{"expression":"document.querySelector('.reel video').play().catch(()=>{})","userGesture":True})
         wait("document.querySelector('.reel video').readyState>=2")
         goto("profile/"+owner_id,".profilehead");click('[data-do="people"][data-mode="followers"]');wait("!!document.querySelector('dialog .verifybadge')");click('dialog [data-do="close"]')
         goto("create/story","#files");click('[data-do="composerNext"]');js("document.querySelector('details.accordion').open=true");click('[data-do="tagPicker"]');form("tagSearch",{"q":"browser_creator"});wait("!!document.querySelector('#tagResults .verifybadge')");click('dialog [data-do="close"]')
@@ -196,10 +211,27 @@ try:
         goto(page,sel);assert js("document.documentElement.scrollWidth<=innerWidth"),page
     form("prefs",{"language":"en","theme":"light"});wait("document.documentElement.dataset.theme==='light'")
     goto("create/story",'[data-form="publish"]');click('[data-do="composerNext"]');form("publish",{"caption":"Browser story","rights":True});wait("!!document.querySelector('[data-card]')")
+    goto("create/story",".layer-tools");js("document.querySelector('.layer-tools').open=true")
+    js("document.querySelector('[data-tool=text]').value='Layer test'")
+    click('[data-edit=add]');wait("document.querySelector('.layer-canvas').innerText.includes('Layer test')")
+    click('[data-edit=undo]');wait("!document.querySelector('.layer-canvas').innerText.includes('Layer test')")
+    click('[data-edit=redo]');click('[data-do=composerNext]');form("publish",{"caption":"Layers in browser","rights":True})
+    wait("!!document.querySelector('[data-card]')")
     goto("home",".stories");wait("!!document.querySelector('[data-do=story]')");click("[data-do=story]");wait("!!document.querySelector('#storyStage')");click('dialog [data-do=close]')
     cmd("Emulation.setEmulatedMedia",{"features":[{"name":"prefers-reduced-motion","value":"reduce"}]})
     assert js("matchMedia('(prefers-reduced-motion: reduce)').matches")
     goto("profile",".profilehead");screenshot("profile-320");goto("staff","#verificationList");click('#verificationList [data-do=verifyDialog]');form("verification",{"reason":"Revoke in browser"});wait("!document.querySelector('#verificationList .verifybadge')")
+    if cookie!=owner_cookie: cookie=owner_cookie
+    direct("staff/role",{"target":creator_id,"role":"moderator"})
+    for role,selected in [("owner",owner_cookie),("moderator",creator_cookie)]:
+        cookie=selected;cmd("Page.reload");wait("!!document.querySelector('.bottom')")
+        for w in [412,1440]:
+            cmd("Emulation.setDeviceMetricsOverride",{"width":w,"height":915,"deviceScaleFactor":1,"mobile":w<761})
+            goto("staff",".page-staff .metrics")
+            assert js("!!document.querySelector('vyra-season-control')")== (role=="owner")
+            if role=="owner":js("document.querySelector('vyra-season-control').scrollIntoView({block:'center'})")
+            screenshot("season-control-"+role+"-"+str(w))
+    print("PASS owner/moderator separation at 412 and 1440 px",flush=True)
     assert not errors,errors
     print("PASS recruitment, email registration, login, verification grant/revoke, 8 mobile routes, light mode, story publishing, reduced motion",flush=True)
 finally:

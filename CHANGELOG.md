@@ -1,3 +1,11 @@
+## 4.0.0-rc.1 — Seasonal redesign
+
+- Mobile navigation and three-column desktop layout, illustrated seasonal covers and empty states, branded controls and accessible selections.
+- Story editor with text, stickers, drawing, gallery selection and camera capture. Normalized layers and poll votes persist through additive migrations.
+- Photo/video streaks, inbox metadata, call controls, incoming notification actions and private media delivery.
+- Hashed public assets, Brotli and gzip, responsive variants, bounded app caches and a transfer-budget report.
+- Full scope and verification are recorded in docs/REDESIGN-4.0.md.
+
 ## 3.1.0-rc.1 — Product Experience Update
 
 - Media-first composer, device file selection and camera, profile hierarchy, activity, inbox and shared visual layer.
