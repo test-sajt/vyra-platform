@@ -129,6 +129,7 @@ forms.reset = async (b) => {
 };
 export async function logout() {
     await api('logout', {});
+    navigator.serviceWorker?.controller?.postMessage({type:'vyra-logout'});
     if (state.hosted)
         await (await provider()).auth.signOut({ scope: 'local' });
     state.events?.close();

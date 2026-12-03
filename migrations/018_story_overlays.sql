@@ -1,0 +1,2 @@
+CREATE TABLE IF NOT EXISTS story_overlays(post bigint PRIMARY KEY REFERENCES posts ON DELETE CASCADE, doc jsonb NOT NULL, v smallint NOT NULL DEFAULT 1, created timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS story_votes(post bigint REFERENCES posts ON DELETE CASCADE, voter uuid REFERENCES profiles ON DELETE CASCADE, option_index smallint NOT NULL CHECK(option_index BETWEEN 0 AND 3), PRIMARY KEY(post,voter));

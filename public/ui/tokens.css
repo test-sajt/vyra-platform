@@ -1,0 +1,14 @@
+@layer reset,tokens,base,components,screens,season,utilities;
+@layer tokens {
+:root{
+ --cyan:#19e6ff;--blue:#2d5bff;--indigo:#5b2bff;--violet:#9a2bff;--magenta:#d81fd6;--pink:#ff2bb0;
+ --grad-brand:linear-gradient(110deg,var(--blue),var(--violet) 45%,var(--magenta) 75%,var(--pink));
+ --grad-rim:linear-gradient(135deg,var(--cyan),var(--violet) 55%,var(--pink));
+ --glow-sm:0 0 12px #9a2bff38,0 0 3px #19e6ff33;
+ --glow-md:0 4px 24px #9a2bff49,0 0 12px #ff2bb025;
+ --glow-lg:0 10px 56px #9a2bff55,0 0 26px #ff2bb033;
+ --r-sm:10px;--r-md:17px;--r-lg:25px;--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--space-8:32px;
+ --text-sm:.82rem;--text-body:1rem;--text-title:clamp(1.6rem,4vw,2.8rem);--ease:cubic-bezier(.2,.78,.2,1);--quick:160ms;
+ --z-nav:12;--z-sheet:40;font-family:Inter,"Segoe UI",system-ui,sans-serif;
+}
+}

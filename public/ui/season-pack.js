@@ -27,7 +27,7 @@ function watchFrames() {
 
 function sync() {
     if (!state) return;
-    const paused = document.hidden || reduced.matches || root.dataset.motion === 'reduce' ||
+    const paused = document.hidden || reduced.matches || root.dataset.motion === 'reduce' || root.dataset.data==='low' ||
         navigator.connection?.saveData || (battery && battery.level < .2) ||
         document.querySelector('dialog[open], .reelstream, .story-viewer');
     if (paused) {
@@ -75,7 +75,7 @@ export function show(next) {
             [document,'visibilitychange'],[window,'hashchange']])
             target?.addEventListener(event, sync, {signal:active.signal});
         observer = new MutationObserver(sync);
-        observer.observe(root, {attributes:true, attributeFilter:['data-motion']});
+        observer.observe(root, {attributes:true, attributeFilter:['data-motion','data-data']});
         observer.observe(document.querySelector('#root'), {childList:true, subtree:true});
         observer.observe(document.querySelector('#dialog'), {attributes:true, attributeFilter:['open']});
         navigator.getBattery?.().then(value => {

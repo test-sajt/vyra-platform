@@ -33,3 +33,25 @@
 }
 /* Keep decoration behind document content and outside the shell's stacking context. */
 body:has(> .season-particles) > #root {position:relative; z-index:1;}
+
+[data-season=winter] .season-cover,[data-season=winter] .welcome-visual{
+ background:#151b34 url('/ui/winter-sky.svg') center/cover no-repeat;color:white
+}
+[data-season=winter] .season-cover::after{content:'';position:absolute;inset:0;background:linear-gradient(78deg,#101b33df,transparent 90%);z-index:0}
+[data-season=winter] .welcome-emblem{background:#151f35ad;border:1px solid #bdefff80;box-shadow:0 0 60px #9ecffa38}
+[data-season=winter] .welcome-visual{border-radius:24px;overflow:hidden}
+[data-season=winter] .apphead,[data-season=winter] .mast{box-shadow:inset 0 2px #b9edff66,0 1px 18px #81bce91a}
+[data-season=winter] .empty{background:linear-gradient(90deg,#0b1229ee,#15203bbd),url('/ui/winter-sky.svg') center/cover;color:#f2f6ff}
+[data-season=winter] .empty small,[data-season=winter] .empty p{color:#cedaee}
+[data-season=winter] .season-particles .crystal{color:#bbdfff;text-shadow:0 0 5px #b3dbff;opacity:.62}
+[data-season=winter] .season-particles i:nth-child(3n){width:5px;height:5px;opacity:.43}
+[data-season=winter] .season-particles i.crystal{width:auto;height:auto}
+[data-season=winter] .storybtn .ring:not(.seen){background:linear-gradient(135deg,#8ef8ff,#9684ff 54%,#ff86d4)}
+
+[data-season=winter] .brand{position:relative}
+[data-season=winter] .brand::after{content:'';position:absolute;pointer-events:none;left:1px;top:calc(50% - 14px);width:24px;height:6px;border-radius:70% 80% 50% 28%;background:linear-gradient(#fcffff,#c0ebff);clip-path:polygon(0 40%,18% 12%,40% 17%,59% 0,85% 19%,100% 54%,97% 75%,75% 62%,60% 100%,44% 67%,15% 80%,0 68%)}
+[data-season=winter] .empty{background:radial-gradient(ellipse at 50% 0%,#25375799,transparent 75%),linear-gradient(155deg,#161b2b,#171421)}
+[data-season=winter] .empty::before{content:'';display:block;width:66px;height:2px;margin:0 auto 8px;background:linear-gradient(90deg,transparent,#acdaef,transparent)}
+
+[data-season=winter] .welcome-visual{border-radius:0;background-position:58% center}
+[data-season=winter] .welcome-visual::after{content:'';position:absolute;inset:auto 0 0;height:28%;background:linear-gradient(transparent,#c2ddf122);pointer-events:none}

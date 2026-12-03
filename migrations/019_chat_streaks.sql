@@ -1,0 +1,2 @@
+CREATE TABLE IF NOT EXISTS chat_streaks(room_id uuid PRIMARY KEY REFERENCES rooms ON DELETE CASCADE, count integer NOT NULL DEFAULT 0, best integer NOT NULL DEFAULT 0, last_day_a date, last_day_b date, last_completed_day date, updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS streak_reminders(room_id uuid REFERENCES rooms ON DELETE CASCADE, day date NOT NULL, PRIMARY KEY(room_id,day));
