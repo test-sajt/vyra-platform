@@ -256,8 +256,13 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                     return json(res, {ok:true});
                 }
                 if (action === 'bootstrap' && method === 'GET') {
-                    const values = Object.fromEntries((await rows(db, "SELECT key,value FROM config WHERE key IN ('positions','about','maintenance')")).map(r=>[r.key,r.value]));
-                    return json(res, { pioneer: await pioneerStatus(db), myPioneer: ctx.me ? await ownPioneer(db,ctx.me.id) : null, me: ctx.me, gifs: Boolean(process.env.GIPHY_API_KEY), vapid: pushReady() ? process.env.VAPID_PUBLIC_KEY : null, positions: values.positions ?? roles, allPositions: roles, about: values.about ?? {}, hosted: hosted ? { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_PUBLISHABLE_KEY } : null, registrationEnabled: registrationAllowed() && await featureEnabled(db,'registration'), callsEnabled: callsEnabled() && await featureEnabled(db,'calls'), maintenance: values.maintenance ?? false });
+                    const [configRows,pioneer,myPioneer,registrationEnabled,canCall] = await Promise.all([
+                        rows(db, "SELECT key,value FROM config WHERE key IN ('positions','about','maintenance')"),
+                        pioneerStatus(db), ctx.me ? ownPioneer(db,ctx.me.id) : null,
+                        registrationAllowed() && featureEnabled(db,'registration'), callsEnabled() && featureEnabled(db,'calls')
+                    ]);
+                    const values=Object.fromEntries(configRows.map(r=>[r.key,r.value]));
+                    return json(res, { pioneer, myPioneer, me: ctx.me, gifs: Boolean(process.env.GIPHY_API_KEY), vapid: pushReady() ? process.env.VAPID_PUBLIC_KEY : null, positions: values.positions ?? roles, allPositions: roles, about: values.about ?? {}, hosted: hosted ? { url: process.env.SUPABASE_URL, key: process.env.SUPABASE_PUBLISHABLE_KEY } : null, registrationEnabled, callsEnabled: canCall, maintenance: values.maintenance ?? false });
                 }
                 if (method==='GET' && ['feed','profile'].includes(action)) {
                     if(!ctx.me)fail(401,'Sign in to continue.');
