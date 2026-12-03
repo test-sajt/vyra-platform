@@ -10,3 +10,5 @@ The renderer uses CSS transforms and opacity so particles can move without repai
 
 ## Screen checks
 At widths 320, 390, 412, 768 and 1440 px, check the owner and moderator Control Center, Home in Winter, and Home with Off. Check the 412 and 1440 px views in both languages. Preview another season in one owner tab and verify another session keeps its saved season. Check the Save button before and after changing a value, the last-change record, native keyboard selection, reduced motion and a story viewer.
+
+Winter 4.0 adds an original mountain and aurora illustration, an illustrated mobile Home cover and desktop season panel, frosted lettering and restrained crystal particles. The season pack loads the landscape from the same origin. App data saver also suspends snowfall.
