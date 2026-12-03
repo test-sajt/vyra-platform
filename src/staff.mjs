@@ -1,3 +1,4 @@
+import {saveSeason, seasonDashboard} from './season.mjs';
 import {safetyStaff} from './safety.mjs';
 import {featureKeys,controlOverview,requireFeature} from './control.mjs';
 import {pioneerAdmin} from './pioneer.mjs';
@@ -65,10 +66,14 @@ export async function staff(action, c) {
             fail(403, 'Staff discipline must be handled by the owner.');
     };
     if (['pioneer','pioneerLaunch'].includes(action)) { ownerOnly(); return pioneerAdmin(d,b,id,action); }
+    if (action === 'season') {
+        ownerOnly();
+        return saveSeason(d, id, b);
+    }
     if (action === 'overview') { ownerOnly(); return controlOverview(d,c.runtime); }
     if (action === 'dashboard') {
         const stats = await one(d, `SELECT (SELECT count(*) FROM profiles) accounts,(SELECT count(DISTINCT uid) FROM sessions WHERE seen>now()-interval '1 day') active,(SELECT count(*) FROM profiles WHERE joined>now()-interval '1 day') new_accounts,(SELECT count(*) FROM posts WHERE kind='post') posts,(SELECT count(*) FROM posts WHERE kind='story' AND published>now()-interval '24 hours') stories,(SELECT count(*) FROM posts WHERE kind='reel') reels,(SELECT coalesce(sum(bytes),0) FROM media) bytes,(SELECT count(*) FROM account_verifications WHERE verified) verified,(SELECT coalesce(sum(pg_total_relation_size(c.oid)),0) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relkind='r') database_bytes`);
-        return { stats, reports: await rows(d, "SELECT * FROM reports WHERE target<>'support' AND target NOT LIKE 'appeal:%' ORDER BY id DESC LIMIT 100"), positions: await config(d, 'positions', roles), applications: me.role === 'moderator' ? [] : await rows(d, 'SELECT a.*,e.status delivery,e.last_error FROM applications a LEFT JOIN delivery e ON e.application=a.id ORDER BY a.created DESC LIMIT 200'), audit: owner ? await rows(d, 'SELECT * FROM verification_audit ORDER BY id DESC LIMIT 100') : [], features: await rows(d, 'SELECT * FROM features ORDER BY key'), log: owner ? await rows(d, 'SELECT * FROM admin_audit ORDER BY id DESC LIMIT 50') : [], config: await config(d, 'about', {}) };
+        return { ...(owner ? {season: await seasonDashboard(d)} : {}), stats, reports: await rows(d, "SELECT * FROM reports WHERE target<>'support' AND target NOT LIKE 'appeal:%' ORDER BY id DESC LIMIT 100"), positions: await config(d, 'positions', roles), applications: me.role === 'moderator' ? [] : await rows(d, 'SELECT a.*,e.status delivery,e.last_error FROM applications a LEFT JOIN delivery e ON e.application=a.id ORDER BY a.created DESC LIMIT 200'), audit: owner ? await rows(d, 'SELECT * FROM verification_audit ORDER BY id DESC LIMIT 100') : [], features: await rows(d, 'SELECT * FROM features ORDER BY key'), log: owner ? await rows(d, 'SELECT * FROM admin_audit ORDER BY id DESC LIMIT 50') : [], config: await config(d, 'about', {}) };
     }
     if (action === 'disciplineLookup') {
         if (!owner && me.role !== 'administrator') fail(403,'Administrator access required.');

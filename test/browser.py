@@ -121,6 +121,25 @@ try:
     cmd("Page.reload");wait("!!document.querySelector('.bottom')")
     assert js("!window.__landingSeen && !document.querySelector('.welcome-hero')")
     print("PASS authenticated reload never inserts guest artwork",flush=True)
+    goto("staff","vyra-season-control")
+    card = "vyra-season-control"
+    for width in [320,390,412,768,1440]:
+        cmd("Emulation.setDeviceMetricsOverride",{"width":width,"height":915,"deviceScaleFactor":1,"mobile":width<768})
+        assert js("document.querySelector('vyra-season-control').getBoundingClientRect().right<=innerWidth")
+        assert js("document.querySelector('vyra-season-control button').disabled")
+    click(card+' input[name=mode][value=winter] + span')
+    click(card+' [role=switch]')
+    wait("document.documentElement.dataset.season==='winter'")
+    assert direct("staff/dashboard",{})["season"]["mode"]=="auto"
+    click(card+" button")
+    wait("document.querySelector('vyra-season-control [data-season-audit]').innerText.includes('browser_owner')")
+    assert direct("staff/dashboard",{})["season"]["mode"]=="winter"
+    click(card+' input[name=mode][value=off] + span');click(card+" button")
+    wait("document.documentElement.dataset.season==='off' && !document.querySelector('.season-particles,link[href*=season-pack]')")
+    click(card+' input[name=mode][value=auto] + span');click(card+" button")
+    wait("document.querySelector('vyra-season-control input[name=mode]:checked').value==='auto' && !document.querySelector('vyra-season-control input').disabled")
+    cmd("Emulation.setDeviceMetricsOverride",{"width":320,"height":740,"deviceScaleFactor":1,"mobile":True})
+    print("PASS owner device preview, save, audit and Off at responsive widths",flush=True)
     goto("staff","#verificationList");form("accountSearch",{"q":"browser_creator","filter":"all"})
     wait("document.querySelector('#verificationList').innerText.includes('browser_creator') && !document.querySelector('#verificationList').innerText.includes('browser_owner')")
     click('#verificationList [data-do="manageUser"]');form("role",{"role":"senior_developer"});wait("!!document.querySelector('.staff-member .staff-title-senior_developer')")

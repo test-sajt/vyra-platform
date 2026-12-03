@@ -1,4 +1,4 @@
-import {createWinterWeather} from './winter.mjs';
+import {publicSeason, seasonState} from './season.mjs';
 import {registrationAllowed} from './release.mjs';
 import {safety} from './safety.mjs';
 import {featureEnabled,requireFeature} from './control.mjs';
@@ -131,11 +131,10 @@ async function extras(action, c) {
         return one(d, "SELECT (SELECT count(*) FROM notices WHERE recipient=$1 AND NOT seen AND NOT blocked($1,actor)) unread,(SELECT count(*) FROM messages m JOIN members s ON s.room=m.room WHERE s.uid=$1 AND m.id>s.seen AND m.created>=s.joined AND m.sender<>$1 AND NOT blocked($1,m.sender) AND NOT EXISTS(SELECT FROM members others WHERE others.room=s.room AND blocked($1,others.uid))) messages", [id]);
     }
 }
-export async function createApp({ dir = process.env.DATA_DIR || './data', worker = true, turnFetch = globalThis.fetch, analyticsFetch = globalThis.fetch, storageFetch = globalThis.fetch, storageEnv = process.env, winterFetch = globalThis.fetch, winterEnv = process.env } = {}) {
+export async function createApp({ dir = process.env.DATA_DIR || './data', worker = true, turnFetch = globalThis.fetch, analyticsFetch = globalThis.fetch, storageFetch = globalThis.fetch, storageEnv = process.env } = {}) {
     if (process.env.NODE_ENV === 'production' && (!hosted || !origin.startsWith('https://') || !process.env.DATABASE_URL))
         throw Error('Production requires Supabase Auth, DATABASE_URL and an HTTPS APP_ORIGIN.');
     const serveStatic = createStaticAssets();
-    const winterWeather = createWinterWeather({env:winterEnv,fetchWeather:winterFetch});
     const storage = createMediaStorage({env:storageEnv,request:storageFetch});
     const db = await database(dir);
     const budget = createTurnBudget(db,{turnFetch,analyticsFetch});
@@ -180,8 +179,22 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 if ((actual && actual !== origin) || req.headers['sec-fetch-site'] === 'cross-site')
                     fail(403, 'Request origin is not allowed.');
             }
-            if (path === '/api/winter-weather' && method === 'GET')
-                return json(res, await winterWeather());
+            if (method === 'GET' && (path === '/api/season' || path === '/api/winter-weather')) {
+                const season = publicSeason(await seasonState(db));
+                if (path === '/api/winter-weather') {
+                    const snow = {low:'light', normal:'medium', high:'heavy'};
+                    return json(res, {intensity: season.effective === 'winter' ? snow[season.intensity] : 'off', expiresAt: Date.now() + 60000});
+                }
+                const tag = '"season-' + season.v + '-' + (season.effective || 'off') + '-' + season.intensity + '"';
+                res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+                res.setHeader('ETag', tag);
+                const tags = String(req.headers['if-none-match'] || '').split(',').map(x => x.trim().replace(/^W\//, ''));
+                if (tags.includes(tag) || tags.includes('*')) {
+                    res.writeHead(304);
+                    return res.end();
+                }
+                return json(res, season);
+            }
             if (path === '/api/delivery-webhook' && method === 'POST')
                 return json(res, await deliveryWebhook(db, await bytes(req, 65536), req.headers));
             if (path.startsWith('/qr/') && method === 'GET') {
@@ -269,6 +282,8 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 const publicAction = authActions.includes(action) || action === 'apply';
                 if (!publicAction && !ctx.me)
                     fail(401, 'Sign in to continue.');
+                if (action === 'staff/season' && ctx.me.role !== 'owner')
+                    fail(403, 'Only the platform owner can make this change.');
                 if (ctx.me && !['owner', 'administrator'].includes(ctx.me.role) && await config(db, 'maintenance', false) && !['logout','supportRequest','myReports','appeal','report','staff/supportQueue','staff/supportResolve'].includes(action))
                     fail(503, 'VYRA is undergoing maintenance.');
                 if (['signin', 'signup', 'resend', 'recover', 'apply', 'exchange', 'reset', 'confirm', 'suspensionAppeal', 'suspensionAppealHistory'].includes(action))
