@@ -101,7 +101,7 @@ test('HTTP permissions, atomic audit, public cache, legacy alias and Control Cen
     }
 });
 
-test('particle caps, low-power pauses, slow frame adaptation and Off teardown', async t => {
+test('particle depth budgets, bounded sampling, static motion, economy density and teardown', async t => {
     const children = new Set();
     function node() {
         return {style:{setProperty(){}}, items:[], setAttribute(){},
@@ -117,7 +117,7 @@ test('particle caps, low-power pauses, slow frame adaptation and Off teardown', 
     });
     let nextFrame, observed, viewer = false;
     document.querySelector = selector => selector.startsWith('dialog[') && viewer;
-    const globals = {document,window:new EventTarget(),navigator:{connection,getBattery:async()=>battery},
+    const globals = {document,window:Object.assign(new EventTarget(),{innerWidth:390,innerHeight:844}),navigator:{connection,getBattery:async()=>battery},
         matchMedia:query=>query.includes('width') ? mobile : motion,
         requestAnimationFrame:fn=>{nextFrame=fn;return 1;}, cancelAnimationFrame:()=>{nextFrame=null;},
         MutationObserver:class {constructor(fn){observed=fn;} observe(){} disconnect(){}}
@@ -129,24 +129,38 @@ test('particle caps, low-power pauses, slow frame adaptation and Off teardown', 
     }
     const pack = await import('../public/ui/season-pack.js');
     const layer = () => [...children].find(el=>el.className === 'season-particles');
-    for (const [intensity,count] of [['low',12],['normal',18],['high',24]]) {
+    for (const [intensity,count] of [['low',40],['normal',46],['high',55]]) {
         pack.show({effective:'winter',intensity});
         assert.equal(layer().items.length,count);
         assert.ok(layer().inert);
     }
     await Promise.resolve();
+    window.innerWidth=1440; window.innerHeight=900;
     mobile.matches=false; mobile.dispatchEvent(new Event('change'));
-    assert.equal(layer().items.length,48);
-    for (let time=30;time<1200 && nextFrame;time+=30) nextFrame(time);
-    assert.equal(layer().items.length,24);
-    for (const [obj,prop,value,event] of [[battery,'level',.1,'levelchange'],[connection,'saveData',true,'change'],
-        [motion,'matches',true,'change'],[document,'hidden',true,'visibilitychange']]) {
+    assert.equal(layer().items.length,120);
+    for (const [obj,prop,value,event] of [[battery,'level',.1,'levelchange'],[connection,'saveData',true,'change']]) {
         const old=obj[prop]; obj[prop]=value; obj.dispatchEvent(new Event(event));
-        assert.equal(layer(),undefined);
+        assert.equal(layer().items.length,78);
         obj[prop]=old; obj.dispatchEvent(new Event(event));
-        assert.ok(layer());
+        assert.equal(layer().items.length,120);
     }
-    viewer=true; observed(); assert.equal(layer(),undefined);
-    viewer=false; document.documentElement.dataset.motion='reduce'; observed(); assert.equal(layer(),undefined);
+    // A throttled 30 Hz display retains full density and the sampler stops.
+    for(let time=0;time<2000 && nextFrame;time+=33) {
+        const step=nextFrame; nextFrame=null; step(time);
+    }
+    assert.equal(nextFrame,null);
+    assert.equal(layer().items.length,120);
+    pack.stop();
+    pack.show({effective:'winter',intensity:'high'});
+    for(let time=0;time<2000 && nextFrame;time+=65) {
+        const step=nextFrame; nextFrame=null; step(time);
+    }
+    assert.equal(nextFrame,null);
+    assert.equal(layer().items.length,78);
+    motion.matches=true; motion.dispatchEvent(new Event('change')); assert.ok(!layer().hidden);
+    viewer=true; observed(); assert.ok(layer().hidden);
+    viewer=false; document.documentElement.dataset.motion='reduce'; observed(); assert.ok(!layer().hidden);
+    document.hidden=true; document.dispatchEvent(new Event('visibilitychange')); assert.ok(layer().hidden);
+    document.hidden=false; document.dispatchEvent(new Event('visibilitychange')); assert.ok(!layer().hidden);
     pack.stop(); assert.equal(children.size,0); assert.equal(nextFrame,null);
 });

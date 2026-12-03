@@ -181,6 +181,63 @@ try:
     cookie=creator_cookie
     direct("message",{"room":room,"body":"Verified message"})
     cookie=owner_cookie
+    # The weather layer must survive account preferences, ordinary dialogs and route changes.
+    cmd("Page.navigate",{"url":ORIGIN+"/?snow=1#home"})
+    wait("!!document.querySelector('.stories') && !!document.querySelector('.season-particles')")
+    js("document.querySelector('[data-do=moreNavigation]').click()")
+    wait("document.querySelector('dialog').open && !document.querySelector('.season-particles').hidden")
+    click('dialog [data-do="close"]')
+    js("document.documentElement.dataset.data='low'")
+    wait("document.querySelector('.season-particles').children.length >= 26 && document.querySelector('.season-particles').children.length < 40")
+    js("document.documentElement.dataset.motion='reduce'")
+    wait("getComputedStyle(document.querySelector('.season-particles i')).animationName==='none'")
+    js("document.documentElement.dataset.motion='system';document.documentElement.dataset.data='normal'")
+    click('[data-do=story]')
+    wait("document.querySelector('.season-particles').hidden")
+    click('dialog [data-do="close"]')
+    wait("!document.querySelector('.season-particles').hidden")
+    for width in [320,360,390,412,768,1024,1440]:
+        cmd("Emulation.setDeviceMetricsOverride",{"width":width,"height":844,"deviceScaleFactor":1,"mobile":width<761})
+        goto("home",".stories")
+        assert js("(()=>{const h=document.querySelector('.apphead').getBoundingClientRect(),c=document.querySelector('.stories').getBoundingClientRect();return Math.abs(h.left-c.left)<1 && Math.abs(h.right-c.right)<1})()"),("header alignment",width)
+        goto("room/"+room,"#messageBody")
+        assert js("document.documentElement.scrollWidth<=innerWidth"),("room width",width)
+        assert js("(()=>{const r=document.querySelector('[data-form=send]').getBoundingClientRect(),m=document.querySelector('#msgList').getBoundingClientRect();return m.bottom<=r.top+1 && r.bottom<=visualViewport.height+1 && m.height>100})()"),("room height",width)
+        if width in [390,1440]:screenshot("conversation-"+str(width))
+    # Synthesize a quiet voice fixture inside the browser. No microphone or external service is used.
+    recording = cmd("Runtime.evaluate",{"userGesture":True,"awaitPromise":True,"returnByValue":True,"expression":"""
+        (async()=>{
+            const context=new AudioContext(), outlet=context.createMediaStreamDestination(), oscillator=context.createOscillator(), gain=context.createGain();
+            gain.gain.value=.001; oscillator.connect(gain).connect(outlet); oscillator.start(); await context.resume();
+            const recorder=new MediaRecorder(outlet.stream,{mimeType:'audio/webm'}), parts=[];
+            recorder.ondataavailable=e=>parts.push(e.data);
+            const done=new Promise(resolve=>recorder.onstop=resolve); recorder.start();
+            await new Promise(r=>setTimeout(r,1400)); recorder.stop(); await done;
+            oscillator.stop(); await context.close();
+            return btoa(String.fromCharCode(...new Uint8Array(await new Blob(parts).arrayBuffer())));
+        })()
+    """})["result"]["value"]
+    up=server({"url":ORIGIN+"/api/upload","method":"POST","headers":{"Cookie":cookie,"Content-Type":"audio/webm"},"body":recording})
+    assert up["status"]==200
+    direct("message",{"room":room,"body":"","media":json.loads(base64.b64decode(up["body"]))["id"]})
+    goto("messages","#filterRooms");goto("room/"+room,".voice-note")
+    cmd("Runtime.evaluate",{"userGesture":True,"expression":"document.querySelector('[data-do=voicePlay]').click()"})
+    wait("document.querySelector('.voice-note audio').currentTime>0")
+    wait("!!document.querySelector('.voice-track canvas') && !document.querySelector('.voice-track input').disabled")
+    wait("document.querySelector('.voice-note audio').ended")
+    js("(()=>{const seek=document.querySelector('.voice-track input');seek.value=50;seek.dispatchEvent(new Event('input',{bubbles:true}));})()")
+    assert js("document.querySelector('.voice-note audio').currentTime>0")
+    for width,height in [(390,340),(844,390),(390,844)]:
+        cmd("Emulation.setDeviceMetricsOverride",{"width":width,"height":height,"deviceScaleFactor":1,"mobile":True})
+        js("document.querySelector('#messageBody').focus()")
+        wait("document.querySelector('[data-form=send]').getBoundingClientRect().bottom<=visualViewport.height+1")
+    cmd("Emulation.setDeviceMetricsOverride",{"width":1440,"height":844,"deviceScaleFactor":1,"mobile":False})
+    click('[data-do=toggleRail]')
+    wait("document.querySelector('.shell').classList.contains('rail-compact')")
+    goto("messages","#filterRooms")
+    assert js("document.querySelector('[data-do=toggleRail]').getAttribute('aria-expanded')==='false'")
+    click('[data-do=toggleRail]')
+    print("PASS debug snow, static and low density, story pause, header alignment and chat geometry at seven widths",flush=True)
     for width in [320,1366]:
         cmd("Emulation.setDeviceMetricsOverride",{"width":width,"height":820,"deviceScaleFactor":1,"mobile":width<768})
         for dest,selector in [("profile/"+creator_id,".profilehead .verifybadge"),("item/"+str(posted[0]),".posthead .verifybadge"),("explore","#results .verifybadge"),("messages","#rooms .verifybadge"),("room/"+room,".bubble .verifybadge"),("notifications",".notice .verifybadge"),("reels",".reelinfo .verifybadge")]:
