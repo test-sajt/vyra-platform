@@ -26,3 +26,17 @@ button,.btn,.navlink,.tile img,.tile video{transition:transform .16s ease,opacit
 :root[data-motion=reduce] *, :root[data-motion=reduce] *::before,:root[data-motion=reduce] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 
 .profile-tabs .tabs button{display:flex;flex-direction:column;gap:4px;min-height:52px}.profile-tabs .tabs button svg{width:20px;height:20px}.profile-tabs .tabs button span{font-size:12px}.creator-screen .metric svg{color:var(--accent);width:23px;height:23px}.creator-chart progress{accent-color:#9d55e7}.nav-menu .navlink svg{color:var(--accent)}.page-settings .panel>.person{padding:8px 0}.page-settings .panel>.person .avatar{width:52px;height:52px}.page-staff .metric{min-height:94px}.room-row:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+
+/* Owner seasonal atmosphere */
+vyra-season-control { display:grid; min-width:0; margin-block:1rem; }
+vyra-season-control fieldset { min-inline-size:0; margin:0; padding:0; border:0; }
+vyra-season-control legend { margin-bottom:.45rem; font-weight:650; }
+.season-options { display:flex; flex-wrap:wrap; gap:.35rem; }
+.season-options label { position:relative; cursor:pointer; }
+.season-options input { position:absolute; width:1px; height:1px; opacity:0; }
+.season-options span { display:grid; place-items:center; min-height:44px; padding:.4rem .8rem; border:1px solid currentColor; border-radius:.75rem; }
+.season-options input:checked + span { color:white; background:linear-gradient(110deg,#6133b3,#a12d79); border-color:#bf92fa; }
+.season-options input:focus-visible + span { outline:2px solid #9a88ff; outline-offset:2px; }
+.season-preview { display:flex; align-items:center; gap:.65rem; min-height:44px; }
+.season-preview input { width:1.15rem; height:1.15rem; accent-color:#9950e8; }
+vyra-season-control button { justify-self:start; min-height:44px; }
