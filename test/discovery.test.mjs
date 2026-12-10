@@ -4,7 +4,7 @@ import {createApp} from '../src/server.mjs';
 import {uuid,digest,one} from '../src/core.mjs';
 import {cookieName} from '../src/auth.mjs';
 import {socketPath,localFetch} from './transport.mjs';
-test('Discovery: explicit opt-in, ranking, pagination, privacy, creator visibility and reset',async t=>{
+test('Discovery: public cold-start feed, explicit opt-out, ranking, pagination, privacy, creator visibility and reset',async t=>{
  const app=await createApp({dir:'memory://',worker:false});t.after(()=>app.close());await new Promise(r=>app.server.listen(socketPath,r));
  async function user(name,teen=false,priv=false,kind='personal'){const id=uuid(),token=uuid();await app.db.query('INSERT INTO profiles(id,username,name,teen,private,kind) VALUES($1,$2,$2,$3,$4,$5)',[id,name,teen,teen||priv,kind]);await app.db.query("INSERT INTO sessions(digest,uid,expires) VALUES($1,$2,now()+interval '1 day')",[digest(token),id]);return {id,cookie:cookieName+'='+token};}
  async function api(action,b,u,status=200){const r=await localFetch('http://localhost/api/'+action,{method:'POST',headers:{'Content-Type':'application/json',Cookie:u.cookie},body:JSON.stringify(b)});const x=await r.json();assert.equal(r.status,status,action+' '+JSON.stringify(x));return x;}
@@ -12,7 +12,23 @@ test('Discovery: explicit opt-in, ranking, pagination, privacy, creator visibili
  const add=async(u,caption,days=0,sensitive=false,audience='followers')=>(await one(app.db,"INSERT INTO posts(author,kind,caption,published,sensitive,audience) VALUES($1,'post',$2,now()-($3::int*interval '1 day'),$4,$5) RETURNING id",[u.id,caption,days,sensitive,audience])).id;
  const topic=await add(b,'#science',2);const other=await add(c,'#art');const privatePost=await add(p,'#science');const teenPost=await add(teen,'#science');const sensitive=await add(b,'#science',0,true);const close=await add(b,'#science',0,false,'close');
  const ids=xs=>xs.map(x=>String(x.id));
+ assert.deepEqual(ids(await api('feed',{mode:'home'},a)),[String(other),String(topic)]);
+ assert.deepEqual(ids(await api('feed',{mode:'following'},a)),[]);
+ assert.ok((await api('feed',{mode:'home'},a)).every(x=>x.recommended===true));
+ assert.deepEqual(ids(await api('feed',{mode:'home'},teen)).filter(x=>x!==String(teenPost)),[String(other),String(topic)]);
+ assert.ok((await api('feed',{mode:'home'},teen)).every(x=>!x.sensitive && x.author!==p.id));
+ await app.db.query("INSERT INTO boundaries(actor,target,kind) VALUES($1,$2,'block')",[a.id,b.id]);
+ assert.deepEqual(ids(await api('feed',{mode:'home'},a)),[String(other)]);
+ await app.db.query("DELETE FROM boundaries WHERE actor=$1 AND target=$2 AND kind='block'",[a.id,b.id]);
+ await api('reaction',{post:other,kind:'hide'},a);
+ assert.deepEqual(ids(await api('feed',{mode:'home'},a)),[String(topic)]);
+ await app.db.query("DELETE FROM reactions WHERE actor=$1 AND post=$2 AND kind='hide'",[a.id,other]);
+ await app.db.query("INSERT INTO boundaries(actor,target,kind) VALUES($1,$2,'restrict')",[a.id,b.id]);
+ assert.deepEqual(ids(await api('feed',{mode:'home'},a)),[String(other)]);
+ await app.db.query("DELETE FROM boundaries WHERE actor=$1 AND target=$2 AND kind='restrict'",[a.id,b.id]);
+ await api('discoverySettings',{enabled:false,topics:[]},a);
  assert.deepEqual(ids(await api('feed',{mode:'home'},a)),[]);
+ await app.db.query("UPDATE profiles SET settings='{}' WHERE id=$1",[a.id]);
  assert.deepEqual(ids(await api('feed',{mode:'explore'},a)),[String(other),String(topic)]);
  assert.deepEqual(await api('discoveryCreators',{},a),[]);
  await api('discoverySettings',{enabled:true,topics:['invalid']},a,400);
@@ -24,6 +40,12 @@ test('Discovery: explicit opt-in, ranking, pagination, privacy, creator visibili
  await app.db.query('INSERT INTO follows(actor,target,accepted) VALUES($1,$2,true)',[a.id,c.id]);
  assert.deepEqual(ids(await api('feed',{mode:'following'},a)),[String(other)]);
  for(let i=0;i<21;i++) await add(b,'#science',1);
+ await app.db.query("UPDATE profiles SET settings='{}' WHERE id=$1",[a.id]);
+ const homeFirst=await api('feed',{mode:'home'},a),homeSecond=await api('feed',{mode:'home',cursor:homeFirst.at(-1).id},a);
+ assert.equal(homeFirst.length,20);assert.equal(homeSecond.length,3);
+ assert.equal(String(homeFirst[0].id),String(other));assert.equal(homeFirst[0].recommended,false);
+ assert.equal(new Set([...ids(homeFirst),...ids(homeSecond)]).size,23);
+ await api('discoverySettings',{enabled:true,topics:['science']},a);
  const first=await api('feed',{mode:'explore'},a), second=await api('feed',{mode:'explore',cursor:first.at(-1).id},a);
  assert.equal(first.length,20);assert.equal(second.length,3);assert.equal(new Set([...ids(first),...ids(second)]).size,23);
  for(const bad of [privatePost,teenPost,sensitive,close]) assert.ok(![...ids(first),...ids(second)].includes(String(bad)));

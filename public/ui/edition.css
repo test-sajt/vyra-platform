@@ -407,3 +407,10 @@ dialog::backdrop { background:#070b1db8; }
  .page-home .apphead .home-heading .brand img { width:24px; height:24px; }
  .page-home .apphead nav { gap:0; }
 }
+
+/* Adaptive post media: preserve the original aspect ratio, never paint a blurred duplicate. */
+.post .carousel { align-items: center; background: var(--canvas); }
+.post .slide { display: grid; place-items: center; overflow: hidden; min-width: 100%; }
+.post .slide > img { display: block; width: auto; height: auto; max-width: 100%; max-height: min(78dvh, 760px); object-fit: contain; background: transparent; }
+.post .slide > video { display: block; max-width: 100%; height: auto; object-fit: contain; }
+.post .recommended-post { display: block; margin: 4px 0 0 0; color: var(--muted); font-size: 12px; }

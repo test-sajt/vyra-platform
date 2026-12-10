@@ -1,3 +1,8 @@
+## 2026-12-10 — Home discovery & adaptive post media
+- Public non-personalized cold-start Home feed, preserving explicit opt-out and visibility.
+- Clean adaptive post images without blurred side duplicates; original proportions retained.
+- No database migration, dependency or cloud-storage changes. See `docs/HOME-FEED-AUDIT-SR.md`.
+
 ## 4.0.0-rc.1 — Media Optimization patch
 - Shared browser WebP encoding for photo upload routes, adaptive quality and bounded derivative storage.
 - Configurable app-level media quotas and consistent per-account accounting. Existing data and defaults retained.

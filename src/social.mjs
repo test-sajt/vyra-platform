@@ -37,14 +37,18 @@ export async function feed(d, id, b) {
     // Discovery surfaces use explicitly chosen topics, never inferred private activity.
     if (['home','explore','reels','following','favorites'].includes(mode)) {
         const prefs = await one(d,'SELECT settings,teen FROM profiles WHERE id=$1',[id]);
-        const personalized = prefs?.settings?.recommendations === 'on' && ['home','explore','reels'].includes(mode) && !b.q;
+        const personalized = prefs?.settings?.recommendations === 'on' && !prefs?.teen && ['home','explore','reels'].includes(mode) && !b.q;
+        // New accounts get a chronological, non-personalized public discovery feed.
+        // Explicit opt-out stays in force; Following and Favorites remain strict.
+        const publicHome = mode==='home' && prefs?.settings?.recommendations !== 'off' && !b.q;
         const selected = personalized && Array.isArray(prefs.settings.discoveryTopics) ? prefs.settings.discoveryTopics.filter(x=>availableTopics.includes(x)) : [];
         const follows = 'EXISTS(SELECT FROM follows f WHERE f.actor=$1 AND f.target=x.author AND f.accepted)';
-        if(mode==='home' && !personalized) clause += ` AND (x.author=$1 OR ${follows})`;
+        if(mode==='home' && !publicHome) clause += ` AND (x.author=$1 OR ${follows})`;
+        if(publicHome) clause += ` AND (x.author=$1 OR ${follows} OR (NOT x.sensitive AND NOT EXISTS(SELECT FROM boundaries WHERE actor=$1 AND target=x.author AND kind='restrict')))`;
         // Never recommend strangers' private profiles, teen profiles or close-friend posts.
         if (['home','explore','reels'].includes(mode) && !b.q)
             clause += ` AND (x.author=$1 OR ${follows} OR (NOT p.private AND NOT p.teen AND x.audience<>'close'))`;
-        const score = personalized ? `((CASE WHEN EXISTS(SELECT FROM regexp_matches(lower(x.caption),'#([[:alnum:]_]+)','g') m WHERE m[1]=ANY($5::text[])) THEN 2 ELSE 0 END) + CASE WHEN ${follows} THEN 1 ELSE 0 END)` : '(0 + cardinality($5::text[]))';
+        const score = personalized ? `((CASE WHEN EXISTS(SELECT FROM regexp_matches(lower(x.caption),'#([[:alnum:]_]+)','g') m WHERE m[1]=ANY($5::text[])) THEN 2 ELSE 0 END) + CASE WHEN ${follows} THEN 1 ELSE 0 END)` : publicHome ? `(CASE WHEN x.author=$1 OR ${follows} THEN 1 ELSE 0 END + cardinality($5::text[]))` : '(0 + cardinality($5::text[]))';
         const cursor = b.cursor ? number(b.cursor) : null;
         const target = b.target ? identifier(b.target) : null, term = str(b.q,100);
         const filter = `(${clause}) AND ($3::uuid IS NULL OR p.id=$3) AND ($4::text='' OR x.caption ILIKE '%'||$4||'%' OR x.extras->>'audio' ILIKE '%'||$4||'%')`;
@@ -54,7 +58,8 @@ export async function feed(d, id, b) {
             if(!anchor) return [];
             previous=anchor.tier; date=anchor.published;
         }
-        return rows(d,card+` AND ${filter} AND (${score},x.published,x.id)<($6::int,$7::timestamptz,$2::bigint) ORDER BY ${score} DESC,x.published DESC,x.id DESC LIMIT 20`,[id,cursor||'999999999999999999',target,term,selected,previous,date]);
+        const feedCard = mode==='home' ? card.replace('SELECT x.*,', `SELECT x.*, (x.author<>$1 AND NOT ${follows}) AS recommended,`) : card;
+        return rows(d,feedCard+` AND ${filter} AND (${score},x.published,x.id)<($6::int,$7::timestamptz,$2::bigint) ORDER BY ${score} DESC,x.published DESC,x.id DESC LIMIT 20`,[id,cursor||'999999999999999999',target,term,selected,previous,date]);
     }
     const tier = mode === 'profile' ? '(x.pinned)::int' : mode === 'home' ? "(EXISTS(SELECT FROM follows WHERE actor=$1 AND target=x.author AND accepted))::int" : '0::int';
     const cursor = b.cursor ? number(b.cursor) : null;
