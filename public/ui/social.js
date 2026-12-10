@@ -499,7 +499,7 @@ actions.highlight = async (el) => {
 };
 forms.highlight = async (b) => {
     const { upload } = await import('./common.js');
-    const cover = b.cover?.size ? (await upload(b.cover)).id : null;
+    const cover = b.cover?.size ? (await upload(b.cover,undefined,{},undefined,{maxEdge:720,target:100*1024})).id : null;
     await api('highlightEdit', { post: b.post, title: b.title, cover });
     close();
     await state.render();

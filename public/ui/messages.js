@@ -276,7 +276,7 @@ actions.roomSettings = () => {
 };
 forms.roomEdit = async (b) => {
     if (b.photo?.size)
-        b.avatar = (await upload(b.photo)).id;
+        b.avatar = (await upload(b.photo,undefined,{},undefined,{maxEdge:512,target:70*1024})).id;
     delete b.photo;
     await api('roomEdit', { ...b, room: state.arg, pinned: b.pinned === 'on', muted: b.muted === 'on' });
     close();

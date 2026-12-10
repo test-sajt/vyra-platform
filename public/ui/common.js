@@ -40,8 +40,12 @@ export async function api(path, body) {
         throw Error(data.error);
     return data;
 }
-export function upload(file, progress = () => {
-}, trim = {}, signal) {
+export async function upload(file, progress = () => {
+}, trim = {}, signal, options = {}) {
+    if(!options.prepared && !signal?.aborted){
+        const {optimizeUploadPhoto,photoMime,photoTypes}=await import('./image-optimize.js');
+        if(photoTypes.includes(photoMime(file)))file=await optimizeUploadPhoto(file,options);
+    }
     return new Promise((ok, no) => {
         const r = new XMLHttpRequest();
         if(signal?.aborted){no(Error(t('Upload cancelled.','Slanje otkazano.')));return;}

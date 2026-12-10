@@ -10,7 +10,7 @@ Set server environment only:
 - `MEDIA_STORAGE_MODE=supabase` after testing; default `database`.
 - `MEDIA_STORAGE_BUCKET=vyra-private-media`.
 - Existing `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` (server-only).
-- `MEDIA_DB_LIMIT_BYTES=400000000` and `MEDIA_STORAGE_LIMIT_BYTES=800000000` (can be lowered; no higher values accepted).
+- `MEDIA_DB_LIMIT_BYTES=400000000` and `MEDIA_STORAGE_LIMIT_BYTES=800000000` (historical defaults; see [Media Optimization](MEDIA-OPTIMIZATION-SR.md) for updated configurable limits).
 - Optional: `FFMPEG_PATH` and `MEDIA_OPTIMIZE_IMAGES=true` if FFmpeg has libwebp/JPEG support. Tested locally with FFmpeg; test real mobile photos, transparency, orientation, CPU and memory before enabling. Static output only, not animated image preservation. Without it, the original media behavior remains. Studio already supports client-side re-encoding; original images from other paths may retain metadata if server optimization is disabled. Thumbnails remain in database. Existing video processing is unchanged.
 
 Verify upload/download, denial of anonymous and unauthorized requests, private messages, follows/blocks, expired stories, reels and audio playback. Check direct anonymous Storage URLs and authenticated user credentials cannot access the bucket. Verify provider-side object size and actual quota dashboards. The private bucket must never be made public. The code uses the authenticated download endpoint documented at https://supabase.com/docs/guides/storage/serving/downloads .

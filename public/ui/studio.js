@@ -126,6 +126,7 @@ async function decodePhoto(file){
     throw Error(t('This photo could not be opened. Choose a readable JPEG, PNG or WebP image from your gallery.', 'Fotografija ne može da se učita. Izaberi ispravnu JPEG, PNG ili WebP sliku iz galerije.'));
 }
 import {encodeWidths,sendWidths} from './variants.js';
+import {encodePhoto,budgetVariants,fitPhoto} from './image-optimize.js';
 const imageSizes=new WeakMap();
 async function edited(file, b) {
     if (!file.type.startsWith('image/') && !(!file.type && /\.(jpe?g|png|webp)$/i.test(file.name || '')))
@@ -134,6 +135,7 @@ async function edited(file, b) {
     const { im, width, height } = decoded;
     let canvas;
     try {
+        fitPhoto(width,height,1920);
         const rot = [0, 90, 180, 270].includes(Number(b.rotate)) ? Number(b.rotate) : 0;
         const swap = rot === 90 || rot === 270, w = swap ? height : width, h = swap ? width : height;
         const requested = kind==='story'?9/16:Number(b.aspect), aspect = requested > 0 && Number.isFinite(requested) ? requested : w / h;
@@ -151,19 +153,10 @@ async function edited(file, b) {
         const contrast = Math.min(150, Math.max(50, Number(b.contrast) || 100));
         ctx.filter = filter + 'brightness(' + brightness + '%) contrast(' + contrast + '%)';
         ctx.drawImage(im, -width / 2, -height / 2);
-        // Re-encode instead of uploading raw originals (which may contain GPS/EXIF).
-        // Browsers without WebP encoding may return PNG; accept its actual MIME.
-        for (const type of ['image/webp', 'image/jpeg']) {
-            const blob = await new Promise(resolve => {
-                try { canvas.toBlob(resolve, type, .82); } catch { resolve(null); }
-            });
-            if (blob && blob.size && blob.size <= 24 * 1024 * 1024 && ['image/webp', 'image/png', 'image/jpeg'].includes(blob.type)) {
-                const variants=await encodeWidths(canvas,[16,320,480,720,1080]);
-                imageSizes.set(blob,{width:canvas.width,height:canvas.height,variants});
-                return blob;
-            }
-        }
-        throw Error(t('Image export failed. Try a smaller photo.', 'Obrada fotografije nije uspela. Pokušaj sa manjom slikom.'));
+        const blob=await encodePhoto(canvas,kind==='story'?320*1024:260*1024);
+        const variants=budgetVariants(await encodeWidths(canvas,[16,320,720].filter(w=>w<canvas.width)),blob.size);
+        imageSizes.set(blob,{width:canvas.width,height:canvas.height,variants});
+        return blob;
     } finally {
         decoded.release();
         if (canvas) { canvas.width = 1; canvas.height = 1; }
@@ -185,7 +178,7 @@ async function payload(b) {
         const v = await upload(processed, pct => {
             if(status)status.textContent = t('Uploading', 'Slanje') + ' ' + f.name + ' · ' + Math.round(pct * 100) + '%';
             const progress=document.querySelector('#mediaProgress');if(progress)progress.value=Math.round(pct*100);
-        }, { start: b.trimStart, end: b.trimEnd }, controller?.signal);
+        }, { start: b.trimStart, end: b.trimEnd }, controller?.signal, {prepared:true});
         if(token!==generation)throw Error(t('Upload cancelled.','Slanje otkazano.'));
         const sizes=imageSizes.get(processed);
         if(sizes)await sendWidths(v.id,sizes,controller?.signal);
