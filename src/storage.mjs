@@ -4,13 +4,13 @@ export const MAX_MEDIA_BYTES = 24 * 1024 * 1024;
 const ACCOUNT_LIMIT = 512 * 1024 * 1024;
 const MAX_THUMB = 512 * 1024;
 const sha = b => createHash('sha256').update(b).digest('hex');
-function cap(env, key, fallback) {
+function cap(env, key, fallback, maximum) {
     const raw = env[key] || String(fallback), n = Number(raw);
-    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n < 1 || n > fallback) throw Error(`Invalid ${key}; maximum ${fallback} bytes.`);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n < 1 || n > maximum) throw Error(`Invalid ${key}; maximum ${maximum} bytes.`);
     return n;
 }
 export function mediaLimits(env=process.env) {
-    return { database: cap(env, 'MEDIA_DB_LIMIT_BYTES', 400000000), storage: cap(env, 'MEDIA_STORAGE_LIMIT_BYTES', 800000000) };
+    return { database: cap(env, 'MEDIA_DB_LIMIT_BYTES', 400000000, 10000000000), storage: cap(env, 'MEDIA_STORAGE_LIMIT_BYTES', 800000000, 1000000000000), account: cap(env, 'MEDIA_ACCOUNT_LIMIT_BYTES', ACCOUNT_LIMIT, 100000000000) };
 }
 export function createMediaStorage({env=process.env, request=globalThis.fetch}={}) {
     const mode=env.MEDIA_STORAGE_MODE || 'database';
@@ -88,11 +88,16 @@ export async function usage(d) {
       (SELECT count(*) FROM media WHERE storage_key IS NULL) legacy_media_count`);
     return Object.fromEntries(Object.entries(r).map(([k,v])=>[k,Number(v)]));
 }
+export async function accountMediaUsage(d,id) {
+    const a=await one(d, `SELECT (SELECT coalesce(sum(bytes::bigint+coalesce(octet_length(thumb),0)),0) FROM media WHERE owner=$1)
+      +(SELECT coalesce(sum(v.bytes),0) FROM media_variants v JOIN media m ON m.id=v.media WHERE m.owner=$1)
+      +(SELECT coalesce(sum(bytes),0) FROM media_storage_objects WHERE owner=$1 AND state='pending' AND purpose='upload') AS n`,[id]);
+    return Number(a.n);
+}
 async function enforce(d,store,id,bytes,thumbBytes,external,purpose) {
     const u=await usage(d);
     if(purpose==='upload') {
-        const a=await one(d, `SELECT (SELECT coalesce(sum(bytes),0) FROM media WHERE owner=$1)+(SELECT coalesce(sum(bytes),0) FROM media_storage_objects WHERE owner=$1 AND state='pending' AND purpose='upload') n`,[id]);
-        if(Number(a.n)+bytes>ACCOUNT_LIMIT) fail(413,'Account media storage limit reached.');
+        if(await accountMediaUsage(d,id)+bytes+thumbBytes>store.limits.account) fail(413,'Account media storage limit reached.');
         if(u.database_media_bytes+thumbBytes+(external?0:bytes)>store.limits.database) fail(507,'Platform media database limit reached.');
     }
     if(external && u.storage_reserved_bytes+bytes>store.limits.storage) fail(507,'Platform media storage limit reached.');
@@ -125,6 +130,7 @@ export async function saveMedia(db,store,owner,buf,mime,thumb=null) {
         await db.transaction(async d=>{
             await lock(d);
             const u=await usage(d);
+            if(await accountMediaUsage(d,owner)+thumbBytes>store.limits.account) fail(413,'Account media storage limit reached.');
             if(u.database_media_bytes+thumbBytes>store.limits.database) fail(507,'Platform media database limit reached.');
             await d.query('INSERT INTO media(id,owner,mime,bytes,payload,thumb,storage_key) VALUES($1,$2,$3,$4,NULL,$5,$6)',[id,owner,mime,buf.length,thumb,key]);
             await d.query("UPDATE media_storage_objects SET state='live' WHERE id=$1 AND state='pending'",[key]);

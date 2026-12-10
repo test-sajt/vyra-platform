@@ -20,6 +20,18 @@ export function qr(id) {
     }
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + (size + 8) + ' ' + (size + 8) + '" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path d="' + dots.join('') + '"/></svg>';
 }
+function animatedImage(buf,mime){
+    if(mime!=='image/png'&&mime!=='image/webp')return false;
+    const webp=mime==='image/webp';let offset=webp?12:8;
+    while(offset+8<=buf.length){
+        const type=buf.toString('ascii',offset+(webp?0:4),offset+(webp?4:8));
+        const size=webp?buf.readUInt32LE(offset+4):buf.readUInt32BE(offset);
+        if(type===(webp?'ANIM':'acTL')||type==='ANMF')return true;
+        if(type==='IDAT'||type==='VP8 '||type==='VP8L')return false;
+        offset+=webp?8+size+(size%2):12+size;
+    }
+    return false;
+}
 let activeImages = 0;
 async function optimizeImage(buf,mime) {
     if(activeImages>=2) fail(429,'Image processing is busy. Try again shortly.');
@@ -32,7 +44,7 @@ async function optimizeImage(buf,mime) {
         const codec={'image/png':'png','image/jpeg':'mjpeg','image/webp':'webp'}[mime];
         if(!codec) fail(415,'Unsupported image.');
         const args=['-nostdin','-v','error','-protocol_whitelist','file,pipe','-f','image2','-c:v',codec,'-max_pixels','40000000','-threads','1','-i',input,'-map','0:v:0','-map_metadata','-1','-frames:v','1'];
-        await execute(process.env.FFMPEG_PATH,[...args,'-vf',"scale='min(2048,iw)':'min(2048,ih)':force_original_aspect_ratio=decrease",'-c:v','libwebp','-quality','82','-threads','1',output],{timeout:15000,windowsHide:true});
+        await execute(process.env.FFMPEG_PATH,[...args,'-vf',"scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease",'-c:v','libwebp','-quality','78','-threads','1',output],{timeout:15000,windowsHide:true});
         await execute(process.env.FFMPEG_PATH,['-nostdin','-v','error','-protocol_whitelist','file,pipe','-i',output,'-frames:v','1','-vf',"scale='min(360,iw)':'min(360,ih)':force_original_aspect_ratio=decrease",'-q:v','4','-threads','1',still],{timeout:12000,windowsHide:true});
         return {buf:await readFile(output),mime:'image/webp',thumb:await readFile(still)};
     } catch(e) { if(e.status) throw e; fail(422,'Image processing failed. Choose a supported photo under 40 megapixels.'); }
@@ -40,7 +52,7 @@ async function optimizeImage(buf,mime) {
 }
 let activeVideos = 0;
 export async function transcode(buf, mime, start = 0, end = 0) {
-    if (process.env.FFMPEG_PATH && process.env.MEDIA_OPTIMIZE_IMAGES==='true' && mime.startsWith('image/')) return optimizeImage(buf,mime);
+    if (process.env.FFMPEG_PATH && process.env.MEDIA_OPTIMIZE_IMAGES==='true' && mime.startsWith('image/') && !animatedImage(buf,mime)) return optimizeImage(buf,mime);
     if (!process.env.FFMPEG_PATH || !mime.startsWith('video/'))
         return { buf, mime };
     if (activeVideos >= 2)

@@ -1,3 +1,7 @@
+## 4.0.0-rc.1 — Media Optimization patch
+- Shared browser WebP encoding for photo upload routes, adaptive quality and bounded derivative storage.
+- Configurable app-level media quotas and consistent per-account accounting. Existing data and defaults retained.
+
 ## 4.0.0-rc.1 — Seasonal redesign
 
 - Mobile navigation and three-column desktop layout, illustrated seasonal covers and empty states, branded controls and accessible selections.

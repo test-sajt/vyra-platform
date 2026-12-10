@@ -1,5 +1,6 @@
 import {one,fail,identifier} from './core.mjs';
 import {allowedMedia,validateMedia} from './media.mjs';
+import {accountMediaUsage,usage} from './storage.mjs';
 export function byteRange(header,length){
     if(!header)return null;
     const m=/^bytes=(\d*)-(\d*)$/.exec(header);
@@ -18,9 +19,8 @@ export async function storeVariant(db,storage,id,key,w,mime,buf,query){
         if(!media || !media.mime.startsWith('image/')) fail(404,'Image unavailable.');
         const existing=await one(d,'SELECT bytes FROM media_variants WHERE media=$1 AND w=$2',[key,w]);
         if(existing)return {ok:true};
-        const used=await one(d,`SELECT (SELECT coalesce(sum(bytes),0) FROM media_variants)+(SELECT coalesce(sum(coalesce(octet_length(payload),0)+coalesce(octet_length(thumb),0)),0) FROM media) AS total,
-          (SELECT coalesce(sum(bytes),0) FROM media WHERE owner=$1)+(SELECT coalesce(sum(v.bytes),0) FROM media_variants v JOIN media m ON m.id=v.media WHERE owner=$1) AS personal`,[id]);
-        if(Number(used.total)+buf.length>storage.limits.database || Number(used.personal)+buf.length>512*1024*1024)fail(507,'Storage limit reached.');
+        const used=await usage(d);
+        if(used.database_media_bytes+buf.length>storage.limits.database || await accountMediaUsage(d,id)+buf.length>storage.limits.account)fail(507,'Storage limit reached.');
         await d.query('INSERT INTO media_variants VALUES($1,$2,$3,$4,$5)',[key,w,mime,buf.length,buf]);
         const width=Number(query.get('width')),height=Number(query.get('height')),color=query.get('color');
         if(Number.isInteger(width)&&Number.isInteger(height)&&width>=w&&width<=8192&&height>0&&height<=8192)
