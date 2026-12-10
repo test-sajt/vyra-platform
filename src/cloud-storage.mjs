@@ -20,10 +20,11 @@ export function cloudConfig(env,name){
     const raw=env[p+'MAX_BYTES']??String(CLOUD_MAX_BYTES);
     if(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw))||Number(raw)<1) throw Error('Invalid '+p+'MAX_BYTES');
     const limit=Math.min(Number(raw),CLOUD_MAX_BYTES);
-    const values=['ENDPOINT','BUCKET','REGION','ACCESS_KEY_ID','SECRET_ACCESS_KEY'].map(k=>env[p+k]);
+    const values=['ENDPOINT','BUCKET','REGION','ACCESS_KEY_ID','SECRET_ACCESS_KEY'].map(k=>env[p+k]?.trim());
     if(values.every(v=>!v)&&!enabled)return {enabled,limit,configured:false};
     if(values.some(v=>!v)){if(enabled)throw Error('Incomplete '+name+' storage configuration');return {enabled,limit,configured:false};}
     const [endpoint,bucket,region,access,secret]=values;const u=new URL(endpoint);
+    if(!/^[A-Za-z0-9_-]+$/.test(access)||!/^[A-Za-z0-9_+\/=.-]+$/.test(secret))throw Error('Invalid '+name+' storage credential format; check for pasted labels, spaces or line breaks.');
     const hostOk=name==='r2'?/^[a-f0-9]{32}(?:\.(?:eu|fedramp))?\.r2\.cloudflarestorage\.com$/.test(u.hostname):u.hostname==='s3.'+region+'.backblazeb2.com'&&/^[a-z0-9-]+$/.test(region);
     if(u.protocol!=='https:'||u.username||u.password||u.port||u.pathname!=='/'||u.search||u.hash||!hostOk||! /^[a-z0-9][a-z0-9-]{2,62}$/.test(bucket)|| (name==='r2'&&region!=='auto'))throw Error('Invalid '+name+' storage endpoint or bucket');
     return {enabled,limit,configured:true,endpoint:u.origin,bucket,region,access,secret};
@@ -44,12 +45,26 @@ export async function chargeOperation(db,name,bytes=0,date=new Date()){
        WHERE media_cloud_quota.ops<$4::bigint AND media_cloud_quota.bytes+excluded.bytes<=$5::bigint RETURNING ops`,[name,periodFor(name,date),bytes,maxOps,maxBytes]));
     if(!r)fail(507,'Cloud media operation or bandwidth limit reached.');
 }
+// Never log signed headers, URLs, credentials, request bodies or raw error messages.
+const networkCodes=new Set(['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','ECONNRESET','ETIMEDOUT','EHOSTUNREACH','ENETUNREACH','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_SOCKET','UND_ERR_INVALID_ARG','UND_ERR_INVALID_RETURN_VALUE','UND_ERR_REQ_CONTENT_LENGTH_MISMATCH','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE','SELF_SIGNED_CERT_IN_CHAIN','ERR_TLS_CERT_ALTNAME_INVALID','ERR_INVALID_CHAR','ERR_INVALID_ARG_VALUE','ERR_INVALID_URL']);
+function networkReason(e){const code=e?.cause?.code??e?.code;return networkCodes.has(code)?code:e?.name==='TimeoutError'||e?.name==='AbortError'?'TIMEOUT_OR_ABORT':e?.name==='TypeError'?'FETCH_TYPE_ERROR':'UNKNOWN_NETWORK_ERROR';}
+async function reportHttp(name,method,r){
+    if(r.ok)return;
+    // Status alone is sufficient to distinguish auth, endpoint, rate and server errors.
+    console.warn(`[VYRA cloud] provider=${name} method=${method} http_status=${r.status}`);
+}
 export function cloudClient(name,c,request){
     async function call(db,method,id,{body,headers={},download=0}={}){
         if(!c.configured||!c.enabled)fail(503,'Cloud media provider disabled.');
         await chargeOperation(db,name,download);
         const signed=signS3(c,method,id,body,headers);
-        try{return await request(signed.url,{method,headers:signed.headers,body,redirect:'error',signal:AbortSignal.timeout(20000)});}catch{fail(503,'Cloud media request failed.');}
+        let response;
+        try{response=await request(signed.url,{method,headers:signed.headers,body,redirect:'error',signal:AbortSignal.timeout(20000)});}catch(e){
+            console.warn(`[VYRA cloud] provider=${name} method=${method} network=${networkReason(e)}`);
+            fail(503,'Cloud media request failed.');
+        }
+        await reportHttp(name,method,response);
+        return response;
     }
     async function read(db,id,expected,start,end,total){
         if(!Number.isSafeInteger(expected)||expected<1||expected>25165824)fail(503,'Invalid stored media size.');
