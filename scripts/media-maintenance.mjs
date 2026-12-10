@@ -7,7 +7,7 @@ if(!process.env.DATABASE_URL) throw Error('Maintenance requires an explicitly co
 if(action!=='status' && confirm!=='--confirmed-offline-backup') throw Error('Stop all app instances and workers, test DB and object backups, and explicitly confirm offline maintenance.');
 const storage=createMediaStorage();
 if(action!=='status' && !storage.configured) throw Error('Storage credentials required.');
-if(action!=='status') await storage.privateBucket();
+if(action!=='status' && storage.mode==='supabase') await storage.privateBucket();
 const db=await database('./data');
 try {
     if(action==='copy'||action==='release') {

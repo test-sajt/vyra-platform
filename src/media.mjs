@@ -16,7 +16,7 @@ export async function upload(db, store, id, buf, mime, thumb = null) {
     return saveMedia(db, store, id, buf, mime, thumb);
 }
 export async function allowedMedia(d, id, key, metadataOnly=false) {
-    const fields=metadataOnly?'id,owner,mime,bytes,storage_key,payload IS NOT NULL AS has_payload,octet_length(thumb) AS thumb_size,substring(thumb FROM 1 FOR 12) AS thumb_header':'*';
+    const fields=(metadataOnly?'id,owner,mime,bytes,storage_key,payload IS NOT NULL AS has_payload,octet_length(thumb) AS thumb_size,substring(thumb FROM 1 FOR 12) AS thumb_header':'*')+', (SELECT provider FROM media_storage_objects WHERE id=media.storage_key) AS storage_provider';
     identifier(key);
     const m = await one(d, `SELECT owner,mime,bytes FROM media WHERE id=$2 AND (owner=$1 OR EXISTS(SELECT FROM profiles WHERE avatar=$2 AND permitted($1,id)) OR EXISTS(SELECT FROM posts h WHERE h.highlight_cover=$2 AND visible($1,h)) OR EXISTS(SELECT FROM post_media t JOIN posts p ON p.id=t.post WHERE t.media=$2 AND visible($1,p)))`, [id, key]);
     if (!m) {

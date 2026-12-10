@@ -117,3 +117,8 @@
 
 ## Winter atmosphere add-on
 - Automatic regional snowfall, mobile-aware density, reduced-motion support, shared weather cache and automatic removal.
+
+### Cloud media 800 MB guard
+- Private R2/B2 S3 routing, persistent per-provider reservations, operation and download guards; no automatic fallback to database when cloud mode is full.
+- Additive migration 021 keeps legacy DB/Supabase objects in place. Owner Media Storage shows both provider budgets.
+- See `docs/CLOUD-STORAGE-800MB-SR.md` for rollout and limitations.

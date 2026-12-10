@@ -290,12 +290,14 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                     await rate(db, ctx.me.id + action, 60, 10);
                 if (action === 'variant') {
                     await requireFeature(db,'uploads');
+                    await storage.assertUploadsAvailable(db);
                     await rate(db,'variant:'+ctx.me.id,300,10);
                     const query=new URL(req.url,'http://local').searchParams;
                     return json(res,await storeVariant(db,storage,ctx.me.id,query.get('id'),Number(query.get('w')),type,await bytes(req,1024*1024),query));
                 }
                 if (action === 'upload') {
                     await requireFeature(db,'uploads');
+                    await storage.assertUploadsAvailable(db);
                     const raw = await bytes(req, 24 * 1024 * 1024);
                     if (raw.length < 24)
                         fail(415, 'Invalid media.');
@@ -334,7 +336,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 if (action === 'staff/mediaStorage') {
                     if(ctx.me.role !== 'owner') fail(403,'Owner access required.');
                     requireStaffAssurance(ctx);
-                    return json(res,{...await mediaUsage(db),mode:storage.mode,limits:storage.limits});
+                    return json(res,{...await mediaUsage(db),mode:storage.mode,limits:storage.limits,providers:await storage.providerStatus(db)});
                 }
                 if (action === 'staff/turnBudget') {
                     if(ctx.me.role !== 'owner') fail(403,'Owner access required.');

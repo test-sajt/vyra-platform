@@ -68,7 +68,7 @@ export async function upload(file, progress = () => {
         r.onload = () => {
             try {
                 const d = JSON.parse(r.responseText);
-                r.status < 300 ? ok(d) : no(Error(d.error));
+                r.status < 300 ? ok(d) : no(Error(r.status===507?t('Media uploads paused: storage limit reached.','Slanje medija je pauzirano: dostignut je limit skladišta.'):d.error));
             }
             catch {
                 no(Error('Upload failed.'));

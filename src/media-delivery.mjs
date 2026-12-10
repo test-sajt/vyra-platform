@@ -19,6 +19,7 @@ export async function storeVariant(db,storage,id,key,w,mime,buf,query){
         if(!media || !media.mime.startsWith('image/')) fail(404,'Image unavailable.');
         const existing=await one(d,'SELECT bytes FROM media_variants WHERE media=$1 AND w=$2',[key,w]);
         if(existing)return {ok:true};
+        if(storage.mode==='cloud'){const providers=await storage.providerStatus(d);if(!Object.values(providers).some(p=>!p.writeBlocked && p.operations<p.operationLimit))fail(507,'Media uploads paused: cloud storage limit reached.');}
         const used=await usage(d);
         if(used.database_media_bytes+buf.length>storage.limits.database || await accountMediaUsage(d,id)+buf.length>storage.limits.account)fail(507,'Storage limit reached.');
         await d.query('INSERT INTO media_variants VALUES($1,$2,$3,$4,$5)',[key,w,mime,buf.length,buf]);
@@ -46,7 +47,7 @@ export async function serveMedia(db,storage,req,res,user,path){
     let body;
     if(variant)body=(await one(db,'SELECT substring(payload FROM $3 FOR $4) AS chunk FROM media_variants WHERE media=$1 AND w=$2',[key,w,start+1,end-start+1]))?.chunk;
     else if(m.storage_key&&!thumbnail&&storage.configured){
-        try{body=range?await storage.range(m.storage_key,start,end,size):await storage.get(m.storage_key,size);}
+        try{body=range?await storage.range(m.storage_key,start,end,size,m.storage_provider||'supabase',db):await storage.get(m.storage_key,size,m.storage_provider||'supabase',db);}
         catch(err){if(!m.has_payload)throw err;}
     }
     if(body==null)body=(await one(db,'SELECT substring('+(thumbnail?'thumb':'payload')+' FROM $2 FOR $3) AS chunk FROM media WHERE id=$1',[key,start+1,end-start+1]))?.chunk;

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { fail, identifier, one, rows, uuid } from './core.mjs';
+import {cloudConfig,cloudClient,cloudUsed,reserveCloud,periodFor} from './cloud-storage.mjs';
 export const MAX_MEDIA_BYTES = 24 * 1024 * 1024;
 const ACCOUNT_LIMIT = 512 * 1024 * 1024;
 const MAX_THUMB = 512 * 1024;
@@ -13,8 +14,11 @@ export function mediaLimits(env=process.env) {
     return { database: cap(env, 'MEDIA_DB_LIMIT_BYTES', 400000000, 10000000000), storage: cap(env, 'MEDIA_STORAGE_LIMIT_BYTES', 800000000, 1000000000000), account: cap(env, 'MEDIA_ACCOUNT_LIMIT_BYTES', ACCOUNT_LIMIT, 100000000000) };
 }
 export function createMediaStorage({env=process.env, request=globalThis.fetch}={}) {
-    const mode=env.MEDIA_STORAGE_MODE || 'database';
-    if (!['database','supabase'].includes(mode)) throw Error('Invalid MEDIA_STORAGE_MODE.');
+    const legacyMode=env.MEDIA_STORAGE_MODE || 'database';
+    const cloud=Object.fromEntries(['r2','b2'].map(n=>[n,cloudConfig(env,n)]));
+    const mode=Object.values(cloud).some(c=>c.enabled)||legacyMode==='cloud'?'cloud':legacyMode;
+    const clients=Object.fromEntries(Object.entries(cloud).map(([n,c])=>[n,cloudClient(n,c,request)]));
+    if (!['database','supabase','cloud'].includes(legacyMode)) throw Error('Invalid MEDIA_STORAGE_MODE.');
     const limits=mediaLimits(env);
     const key=env.SUPABASE_SERVICE_ROLE_KEY, bucket=env.MEDIA_STORAGE_BUCKET || 'vyra-private-media';
     if (!/^[a-z0-9][a-z0-9-]{2,62}$/.test(bucket)) throw Error('Invalid media bucket.');
@@ -24,7 +28,7 @@ export function createMediaStorage({env=process.env, request=globalThis.fetch}={
         if (u.protocol !== 'https:' || u.username || u.password || u.pathname !== '/' || u.search || u.hash) throw Error('Invalid Supabase Storage URL.');
         base=u.origin+'/storage/v1';
     }
-    if (mode==='supabase' && !base) throw Error('Supabase Storage requires server URL and service role key.');
+    if (legacyMode==='supabase' && !base) throw Error('Supabase Storage requires server URL and service role key.');
     async function call(path, options={}) {
         if (!base) fail(503,'Media storage unavailable.');
         try {
@@ -38,14 +42,18 @@ export function createMediaStorage({env=process.env, request=globalThis.fetch}={
         if (b.public !== false || b.id !== bucket) fail(503,'Media bucket must be private.');
     }
     const objectPath=id=>'/object/'+bucket+'/'+identifier(id);
-    return {mode,limits,configured:Boolean(base),privateBucket,
-        async put(id,buf,mime) {
+    return {mode,limits,cloud,configured:Boolean(base)||Object.values(cloud).some(c=>c.configured),privateBucket,
+        async assertUploadsAvailable(db){if(mode==='cloud'&&!Object.values(await this.providerStatus(db)).some(p=>!p.writeBlocked))fail(507,'Media uploads paused: cloud storage limit reached or providers disabled.');},
+        async providerStatus(db){return Object.fromEntries(await Promise.all(Object.entries(cloud).map(async ([name,c])=>{const used=await cloudUsed(db,name);const op=await one(db,'SELECT bytes,ops FROM media_cloud_quota WHERE provider=$1 AND period=$2',[name,periodFor(name)]);return [name,{enabled:c.enabled,configured:c.configured,limit:c.limit,reserved:used,writeBlocked:!c.enabled||used>=c.limit||Number(op?.ops??0)>=(name==='r2'?850000:2000),operations:Number(op?.ops??0),operationLimit:name==='r2'?850000:2000,downloadBytes:name==='b2'?Number(op?.bytes??0):null}];})));},
+        async put(id,buf,mime,provider='supabase',db) {
+            if(provider!=='supabase')return clients[provider].put(db,id,buf,mime);
             await privateBucket();
             const r=await call(objectPath(id),{method:'POST',headers:{'Content-Type':mime,'x-upsert':'false','Cache-Control':'no-store'},body:buf});
             if (!r.ok) fail(503,'Media storage upload failed.');
             await r.body?.cancel().catch(()=>{});
         },
-        async range(id,start,end,total) {
+        async range(id,start,end,total,provider='supabase',db) {
+            if(provider!=='supabase')return clients[provider].range(db,id,start,end,total);
             const r=await call('/object/authenticated/'+bucket+'/'+identifier(id),{headers:{Range:'bytes='+start+'-'+end}});
             if(r.status!==206||r.headers.get('content-range')!=='bytes '+start+'-'+end+'/'+total){await r.body?.cancel();fail(503,'Storage range unavailable.');}
             const reader=r.body.getReader(),parts=[];let length=0;
@@ -53,7 +61,8 @@ export function createMediaStorage({env=process.env, request=globalThis.fetch}={
             catch(err){await reader.cancel().catch(()=>{});throw err;}
             return Buffer.concat(parts,length);
         },
-        async get(id,expected) {
+        async get(id,expected,provider='supabase',db) {
+            if(provider!=='supabase')return clients[provider].get(db,id,expected);
             if (!Number.isSafeInteger(expected) || expected < 1 || expected > MAX_MEDIA_BYTES) fail(503,'Invalid stored media size.');
             const r=await call('/object/authenticated/'+bucket+'/'+identifier(id));
             if (!r.ok || !r.body) fail(503,'Media storage read failed.');
@@ -70,7 +79,8 @@ export function createMediaStorage({env=process.env, request=globalThis.fetch}={
             if(total!==expected) fail(503,'Media storage size mismatch.');
             return Buffer.concat(chunks,total);
         },
-        async remove(id) {
+        async remove(id,provider='supabase',db) {
+            if(provider!=='supabase')return clients[provider].remove(db,id);
             await privateBucket();
             const r=await call('/object/'+bucket,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefixes:[identifier(id)]})});
             if(!r.ok) fail(503,'Media storage cleanup failed.');
@@ -82,7 +92,7 @@ async function lock(d) { await d.query('UPDATE media_storage_guard SET revision=
 export async function usage(d) {
     const r=await one(d, `SELECT
       (SELECT coalesce(sum(coalesce(octet_length(payload),0)::bigint+coalesce(octet_length(thumb),0)),0) FROM media)+(SELECT coalesce(sum(bytes),0) FROM media_variants) database_media_bytes,
-      (SELECT coalesce(sum(bytes),0) FROM media_storage_objects) storage_reserved_bytes,
+      (SELECT coalesce(sum(bytes),0) FROM media_storage_objects WHERE provider='supabase') storage_reserved_bytes,
       (SELECT count(*) FROM media_storage_objects WHERE state<>'live') storage_pending_cleanup,
       (SELECT count(*) FROM media WHERE storage_key IS NOT NULL) external_media_count,
       (SELECT count(*) FROM media WHERE storage_key IS NULL) legacy_media_count`);
@@ -100,15 +110,20 @@ async function enforce(d,store,id,bytes,thumbBytes,external,purpose) {
         if(await accountMediaUsage(d,id)+bytes+thumbBytes>store.limits.account) fail(413,'Account media storage limit reached.');
         if(u.database_media_bytes+thumbBytes+(external?0:bytes)>store.limits.database) fail(507,'Platform media database limit reached.');
     }
-    if(external && u.storage_reserved_bytes+bytes>store.limits.storage) fail(507,'Platform media storage limit reached.');
+    if(external && store.mode!=='cloud' && u.storage_reserved_bytes+bytes>store.limits.storage) fail(507,'Platform media storage limit reached.');
 }
 async function reserve(db,store,owner,bytes,thumbBytes,purpose) {
-    const key=uuid();
+    const key=uuid();let provider='supabase';
     await db.transaction(async d=>{
         await lock(d); await enforce(d,store,owner,bytes,thumbBytes,true,purpose);
-        await d.query("INSERT INTO media_storage_objects(id,owner,bytes,state,purpose) VALUES($1,$2,$3,'pending',$4)",[key,owner,bytes,purpose]);
+        if(store.mode==='cloud'){
+            provider=null;
+            for(const name of ['r2','b2']){const c=store.cloud[name];if(!c.enabled)continue;const op=await one(d,'SELECT ops FROM media_cloud_quota WHERE provider=$1 AND period=$2',[name,periodFor(name)]);if(Number(op?.ops??0)>=(name==='r2'?850000:2000))continue;if(await reserveCloud(d,name,bytes,c.limit)){provider=name;break;}}
+            if(!provider)fail(507,'Media uploads paused: cloud storage limit reached or providers disabled.');
+        }
+        await d.query("INSERT INTO media_storage_objects(id,owner,bytes,state,purpose,provider) VALUES($1,$2,$3,'pending',$4,$5)",[key,owner,bytes,purpose,provider]);
     });
-    return key;
+    return {key,provider};
 }
 async function abandon(db,key) {
     // Keep capacity reserved until a maintenance cleanup confirms deletion.
@@ -124,9 +139,9 @@ export async function saveMedia(db,store,owner,buf,mime,thumb=null) {
         });
         return {id,mime};
     }
-    const key=await reserve(db,store,owner,buf.length,thumbBytes,'upload');
+    const {key,provider}=await reserve(db,store,owner,buf.length,thumbBytes,'upload');
     try {
-        await store.put(key,buf,mime);
+        await store.put(key,buf,mime,provider,db);
         await db.transaction(async d=>{
             await lock(d);
             const u=await usage(d);
@@ -138,10 +153,10 @@ export async function saveMedia(db,store,owner,buf,mime,thumb=null) {
     } catch(e) { await abandon(db,key).catch(()=>{}); throw e; }
     return {id,mime};
 }
-export async function readMedia(store,m,thumbnail=false) {
+export async function readMedia(store,m,thumbnail=false,db) {
     if(thumbnail) { if(!m.thumb) fail(404,'Thumbnail unavailable.'); return Buffer.from(m.thumb); }
     if(m.storage_key && store.configured) {
-        try { return await store.get(m.storage_key,Number(m.bytes)); }
+        try { return await store.get(m.storage_key,Number(m.bytes),m.storage_provider||'supabase',db); }
         catch(e) { if(m.payload==null) throw e; }
     }
     if(m.payload!=null) return Buffer.from(m.payload);
@@ -153,10 +168,10 @@ export async function copyLegacy(db,store,id) {
     if(!m || m.storage_key || !m.payload) return false;
     const buf=Buffer.from(m.payload);
     if(buf.length!==Number(m.bytes)||buf.length>MAX_MEDIA_BYTES) fail(422,'Legacy media size mismatch.');
-    const key=await reserve(db,store,m.owner,buf.length,0,'migration');
+    const {key,provider}=await reserve(db,store,m.owner,buf.length,0,'migration');
     try {
-        await store.put(key,buf,m.mime);
-        if(sha(await store.get(key,buf.length))!==sha(buf)) fail(502,'Media verification failed.');
+        await store.put(key,buf,m.mime,provider,db);
+        if(sha(await store.get(key,buf.length,provider,db))!==sha(buf)) fail(502,'Media verification failed.');
         await db.transaction(async d=>{
             await lock(d);
             const changed=await one(d,'UPDATE media SET storage_key=$2 WHERE id=$1 AND storage_key IS NULL AND payload=$3 RETURNING id',[id,key,buf]);
@@ -167,16 +182,16 @@ export async function copyLegacy(db,store,id) {
     } catch(e) { await abandon(db,key).catch(()=>{}); throw e; }
 }
 export async function releaseLegacy(db,store,id) {
-    const m=await one(db,'SELECT bytes,payload,storage_key FROM media WHERE id=$1',[id]);
+    const m=await one(db,'SELECT bytes,payload,storage_key,(SELECT provider FROM media_storage_objects WHERE id=media.storage_key) storage_provider FROM media WHERE id=$1',[id]);
     if(!m?.storage_key||!m.payload) return false;
     const buf=Buffer.from(m.payload);
-    if(sha(await store.get(m.storage_key,Number(m.bytes)))!==sha(buf)) fail(502,'Media verification failed.');
+    if(sha(await store.get(m.storage_key,Number(m.bytes),m.storage_provider||'supabase',db))!==sha(buf)) fail(502,'Media verification failed.');
     return Boolean(await one(db,'UPDATE media SET payload=NULL WHERE id=$1 AND storage_key=$2 AND payload=$3 RETURNING id',[id,m.storage_key,buf]));
 }
 export async function cleanupObjects(db,store,limit=10) {
-    const list=await rows(db,"SELECT id FROM media_storage_objects o WHERE state<>'live' AND NOT EXISTS(SELECT FROM media m WHERE m.storage_key=o.id) AND created<now()-interval '1 hour' ORDER BY created LIMIT $1",[limit]);
-    for(const {id} of list) {
-        await store.remove(id);
+    const list=await rows(db,"SELECT id,provider FROM media_storage_objects o WHERE state<>'live' AND NOT EXISTS(SELECT FROM media m WHERE m.storage_key=o.id) AND created<now()-interval '1 hour' ORDER BY created LIMIT $1",[limit]);
+    for(const {id,provider} of list) {
+        await store.remove(id,provider,db);
         await db.query("DELETE FROM media_storage_objects WHERE id=$1 AND state<>'live' AND NOT EXISTS(SELECT FROM media WHERE storage_key=$1)",[id]);
     }
     return list.length;

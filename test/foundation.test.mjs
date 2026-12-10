@@ -12,7 +12,7 @@ test('canonical source layout and safe configuration template', async () => {
   for (const name of ['DATABASE_URL','SUPABASE_SERVICE_ROLE_KEY','RESEND_API_KEY','CLOUDFLARE_TURN_API_TOKEN','CLOUDFLARE_ANALYTICS_API_TOKEN','VAPID_PRIVATE_KEY','TURN_SECRET','TURN_BILLING_DAY']) assert.match(template,new RegExp(`^${name}=$`,'m'));
   assert.match(template,/^VYRA_CALLS_ENABLED=false$/m);
   const sql = await readdir(new URL('../migrations/',import.meta.url));
-  assert.deepEqual(sql.filter(f=>f.endsWith('.sql')).sort().map(f=>f.slice(0,3)),Array.from({length:20},(_,i)=>String(i+1).padStart(3,'0')));
+  assert.deepEqual(sql.filter(f=>f.endsWith('.sql')).sort().map(f=>f.slice(0,3)),Array.from({length:21},(_,i)=>String(i+1).padStart(3,'0')));
 });
 
 test('local database backup restores data and migration history', async () => {
@@ -28,7 +28,7 @@ test('local database backup restores data and migration history', async () => {
     await cp(original,backup,{recursive:true});
     db = await database(backup);
     assert.equal((await one(db,'SELECT value FROM foundation_restore_probe')).value,'restore-ok');
-    assert.equal(Number((await one(db,'SELECT count(*) AS n FROM vyra_migrations' )).n),20);
+    assert.equal(Number((await one(db,'SELECT count(*) AS n FROM vyra_migrations' )).n),21);
   } finally {
     if(db) await db.close();
     await rm(tmp,{recursive:true,force:true});
