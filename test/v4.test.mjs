@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {createApp} from '../src/server.mjs';
 import {one,uuid,digest} from '../src/core.mjs';
 import {cookieName} from '../src/auth.mjs';
-import {socketPath,localFetch} from './transport.mjs';
+import {listenLocal,localFetch} from './transport.mjs';
 import {recordSend,dayKey,previousDay,currentStreak} from '../src/streaks.mjs';
 import {validateLayers} from '../src/story-layers.mjs';
 import {byteRange} from '../src/media-delivery.mjs';
@@ -23,7 +23,7 @@ test('story document bounds, style allowlists and byte ranges',async()=>{
  assert.deepEqual(byteRange('bytes=-3',6),{start:3,end:5});assert.equal(byteRange('bytes=6-9',6),false);
 });
 test('private variants, conditional requests, accepted photo streaks and duplicate sends',async t=>{
- const app=await createApp({dir:'memory://',worker:false});t.after(()=>app.close());await new Promise(r=>app.server.listen(socketPath,r));
+ const app=await createApp({dir:'memory://',worker:false});t.after(()=>app.close());await listenLocal(app.server);
  const users=[];
  for(let i=0;i<3;i++){
   const id=uuid(),token=uuid();await app.db.query("INSERT INTO profiles(id,username,name,teen,private) VALUES($1,$2,$2,false,true)",[id,'edition'+i]);await app.db.query("INSERT INTO sessions(digest,uid,expires) VALUES($1,$2,now()+interval '1 day')",[digest(token),id]);users.push({id,cookie:cookieName+'='+token});

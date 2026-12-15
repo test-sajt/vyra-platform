@@ -91,7 +91,8 @@ export function createMediaStorage({env=process.env, request=globalThis.fetch}={
 async function lock(d) { await d.query('UPDATE media_storage_guard SET revision=revision+1 WHERE id=1'); }
 export async function usage(d) {
     const r=await one(d, `SELECT
-      (SELECT coalesce(sum(coalesce(octet_length(payload),0)::bigint+coalesce(octet_length(thumb),0)),0) FROM media)+(SELECT coalesce(sum(bytes),0) FROM media_variants) database_media_bytes,
+      (SELECT coalesce(sum(coalesce(octet_length(payload),0)::bigint+coalesce(octet_length(thumb),0)),0) FROM media)+(SELECT coalesce(sum(bytes),0) FROM media_variants)
+      +(SELECT coalesce(sum(bytes),0) FROM instant_photos WHERE payload IS NOT NULL) database_media_bytes,
       (SELECT coalesce(sum(bytes),0) FROM media_storage_objects WHERE provider='supabase') storage_reserved_bytes,
       (SELECT count(*) FROM media_storage_objects WHERE state<>'live') storage_pending_cleanup,
       (SELECT count(*) FROM media WHERE storage_key IS NOT NULL) external_media_count,
@@ -101,6 +102,7 @@ export async function usage(d) {
 export async function accountMediaUsage(d,id) {
     const a=await one(d, `SELECT (SELECT coalesce(sum(bytes::bigint+coalesce(octet_length(thumb),0)),0) FROM media WHERE owner=$1)
       +(SELECT coalesce(sum(v.bytes),0) FROM media_variants v JOIN media m ON m.id=v.media WHERE m.owner=$1)
+      +(SELECT coalesce(sum(i.bytes),0) FROM instant_photos i JOIN messages m ON m.id=i.message WHERE m.sender=$1)
       +(SELECT coalesce(sum(bytes),0) FROM media_storage_objects WHERE owner=$1 AND state='pending' AND purpose='upload') AS n`,[id]);
     return Number(a.n);
 }
@@ -112,7 +114,7 @@ async function enforce(d,store,id,bytes,thumbBytes,external,purpose) {
     }
     if(external && store.mode!=='cloud' && u.storage_reserved_bytes+bytes>store.limits.storage) fail(507,'Platform media storage limit reached.');
 }
-async function reserve(db,store,owner,bytes,thumbBytes,purpose) {
+async function reserve(db,store,owner,bytes,thumbBytes,purpose,instant=false) {
     const key=uuid();let provider='supabase';
     await db.transaction(async d=>{
         await lock(d); await enforce(d,store,owner,bytes,thumbBytes,true,purpose);
@@ -121,7 +123,7 @@ async function reserve(db,store,owner,bytes,thumbBytes,purpose) {
             for(const name of ['r2','b2']){const c=store.cloud[name];if(!c.enabled)continue;const op=await one(d,'SELECT ops FROM media_cloud_quota WHERE provider=$1 AND period=$2',[name,periodFor(name)]);if(Number(op?.ops??0)>=(name==='r2'?850000:2000))continue;if(await reserveCloud(d,name,bytes,c.limit)){provider=name;break;}}
             if(!provider)fail(507,'Media uploads paused: cloud storage limit reached or providers disabled.');
         }
-        await d.query("INSERT INTO media_storage_objects(id,owner,bytes,state,purpose,provider) VALUES($1,$2,$3,'pending',$4,$5)",[key,owner,bytes,purpose,provider]);
+        await d.query("INSERT INTO media_storage_objects(id,owner,bytes,state,purpose,provider,instant) VALUES($1,$2,$3,'pending',$4,$5,$6)",[key,owner,bytes,purpose,provider,instant]);
     });
     return {key,provider};
 }
@@ -129,29 +131,37 @@ async function abandon(db,key) {
     // Keep capacity reserved until a maintenance cleanup confirms deletion.
     await db.query("UPDATE media_storage_objects SET state='garbage',owner=NULL WHERE id=$1 AND state='pending'",[key]);
 }
-export async function saveMedia(db,store,owner,buf,mime,thumb=null) {
-    if(buf.length>MAX_MEDIA_BYTES || (thumb?.length||0)>MAX_THUMB) fail(413,'Encoded media is too large.');
-    const id=uuid(), thumbBytes=thumb?.length||0;
+// The callback commits the reference and its owning record in one transaction.
+// Provider I/O always happens outside DB transactions, including quota accounting.
+export async function storeContent(db,store,owner,buf,mime,thumbBytes,instant,commit) {
+    if(buf.length>MAX_MEDIA_BYTES || thumbBytes>MAX_THUMB) fail(413,'Encoded media is too large.');
     if(store.mode==='database') {
-        await db.transaction(async d=>{
-            await lock(d); await enforce(d,store,owner,buf.length,thumbBytes,false,'upload');
-            await d.query('INSERT INTO media(id,owner,mime,bytes,payload,thumb) VALUES($1,$2,$3,$4,$5,$6)',[id,owner,mime,buf.length,buf,thumb]);
+        return db.transaction(async d=>{
+            await lock(d);
+            await enforce(d,store,owner,buf.length,thumbBytes,false,'upload');
+            return commit(d,buf,null);
         });
-        return {id,mime};
     }
-    const {key,provider}=await reserve(db,store,owner,buf.length,thumbBytes,'upload');
+    const {key,provider}=await reserve(db,store,owner,buf.length,thumbBytes,'upload',instant);
     try {
         await store.put(key,buf,mime,provider,db);
-        await db.transaction(async d=>{
+        return await db.transaction(async d=>{
             await lock(d);
             const u=await usage(d);
             if(await accountMediaUsage(d,owner)+thumbBytes>store.limits.account) fail(413,'Account media storage limit reached.');
             if(u.database_media_bytes+thumbBytes>store.limits.database) fail(507,'Platform media database limit reached.');
-            await d.query('INSERT INTO media(id,owner,mime,bytes,payload,thumb,storage_key) VALUES($1,$2,$3,$4,NULL,$5,$6)',[id,owner,mime,buf.length,thumb,key]);
-            await d.query("UPDATE media_storage_objects SET state='live' WHERE id=$1 AND state='pending'",[key]);
+            const reserved=await one(d,"UPDATE media_storage_objects SET state='live' WHERE id=$1 AND owner=$2 AND state='pending' RETURNING id",[key,owner]);
+            if(!reserved) fail(409,'Upload reservation expired.');
+            return commit(d,null,key);
         });
     } catch(e) { await abandon(db,key).catch(()=>{}); throw e; }
-    return {id,mime};
+}
+export async function saveMedia(db,store,owner,buf,mime,thumb=null) {
+    const id=uuid();
+    return storeContent(db,store,owner,buf,mime,thumb?.length||0,false,async(d,payload,key)=>{
+        await d.query('INSERT INTO media(id,owner,mime,bytes,payload,thumb,storage_key) VALUES($1,$2,$3,$4,$5,$6,$7)',[id,owner,mime,buf.length,payload,thumb,key]);
+        return {id,mime};
+    });
 }
 export async function readMedia(store,m,thumbnail=false,db) {
     if(thumbnail) { if(!m.thumb) fail(404,'Thumbnail unavailable.'); return Buffer.from(m.thumb); }
@@ -189,10 +199,10 @@ export async function releaseLegacy(db,store,id) {
     return Boolean(await one(db,'UPDATE media SET payload=NULL WHERE id=$1 AND storage_key=$2 AND payload=$3 RETURNING id',[id,m.storage_key,buf]));
 }
 export async function cleanupObjects(db,store,limit=10) {
-    const list=await rows(db,"SELECT id,provider FROM media_storage_objects o WHERE state<>'live' AND NOT EXISTS(SELECT FROM media m WHERE m.storage_key=o.id) AND created<now()-interval '1 hour' ORDER BY created LIMIT $1",[limit]);
+    const list=await rows(db,"SELECT id,provider FROM media_storage_objects o WHERE state<>'live' AND NOT instant AND NOT EXISTS(SELECT FROM media m WHERE m.storage_key=o.id) AND created<now()-interval '1 hour' ORDER BY created LIMIT $1",[limit]);
     for(const {id,provider} of list) {
         await store.remove(id,provider,db);
-        await db.query("DELETE FROM media_storage_objects WHERE id=$1 AND state<>'live' AND NOT EXISTS(SELECT FROM media WHERE storage_key=$1)",[id]);
+        await db.query("DELETE FROM media_storage_objects WHERE id=$1 AND state<>'live' AND NOT instant AND NOT EXISTS(SELECT FROM media WHERE storage_key=$1)",[id]);
     }
     return list.length;
 }

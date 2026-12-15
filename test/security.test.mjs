@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { socketPath, localFetch } from './transport.mjs';
+import { listenLocal, localFetch } from './transport.mjs';
 // Synthetic identity provider only. No live credentials, connections or real users.
 process.env.SUPABASE_URL='https://identity.example.test';
 process.env.SUPABASE_PUBLISHABLE_KEY='synthetic-test-key';
@@ -15,7 +15,7 @@ test('hosted-mode security controls with a synthetic provider and local DB',asyn
   const app=await createApp({dir:'memory://',worker:false});
   const originalFetch=globalThis.fetch;
   t.after(async()=>{globalThis.fetch=originalFetch;await app.close()});
-  await new Promise(r=>app.server.listen(socketPath,r));
+  await listenLocal(app.server);
   const owner=uuid(), admin=uuid(), mod=uuid(), teen=uuid(), adult=uuid();
   const ids=[owner,admin,mod,teen,adult];
   for(let i=0;i<ids.length;i++) await app.db.query('INSERT INTO profiles(id,username,name,teen,private) VALUES($1,$2,$2,$3,$3)',[ids[i],`security_${i}`,ids[i]===teen]);

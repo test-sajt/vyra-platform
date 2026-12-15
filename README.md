@@ -1,5 +1,11 @@
 # VYRA
 
+**4.1.0-rc.1** · Vatrice i trenutne fotografije
+
+In an accepted direct chat, choose **Instant** to send a one-view photo, a photo with two replays, or a normal photo. Temporary photos allow up to 10 seconds per view and expire 24 hours after sending. A view is consumed on server delivery. Screenshots remain possible. Chat streaks count the first day both people send an eligible photo or video, using the Europe/Belgrade calendar.
+
+Back up the database before upgrading. Migration 022 runs at startup. Preserve private settings and existing data. If using external storage, allow private application/octet-stream objects for encrypted temporary images. Keep the maintenance worker enabled.
+
 **4.0.0-rc.1** · [Redesign, verification and deployment notes](docs/REDESIGN-4.0.md).
 
 **3.1.2-rc.1:** Android media-picker hotfix; see [Media hotfix](docs/MEDIA-HOTFIX-3.1.2.md).

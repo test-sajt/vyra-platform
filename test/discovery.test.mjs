@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {createApp} from '../src/server.mjs';
 import {uuid,digest,one} from '../src/core.mjs';
 import {cookieName} from '../src/auth.mjs';
-import {socketPath,localFetch} from './transport.mjs';
+import {listenLocal,localFetch} from './transport.mjs';
 test('Discovery: public cold-start feed, explicit opt-out, ranking, pagination, privacy, creator visibility and reset',async t=>{
- const app=await createApp({dir:'memory://',worker:false});t.after(()=>app.close());await new Promise(r=>app.server.listen(socketPath,r));
+ const app=await createApp({dir:'memory://',worker:false});t.after(()=>app.close());await listenLocal(app.server);
  async function user(name,teen=false,priv=false,kind='personal'){const id=uuid(),token=uuid();await app.db.query('INSERT INTO profiles(id,username,name,teen,private,kind) VALUES($1,$2,$2,$3,$4,$5)',[id,name,teen,teen||priv,kind]);await app.db.query("INSERT INTO sessions(digest,uid,expires) VALUES($1,$2,now()+interval '1 day')",[digest(token),id]);return {id,cookie:cookieName+'='+token};}
  async function api(action,b,u,status=200){const r=await localFetch('http://localhost/api/'+action,{method:'POST',headers:{'Content-Type':'application/json',Cookie:u.cookie},body:JSON.stringify(b)});const x=await r.json();assert.equal(r.status,status,action+' '+JSON.stringify(x));return x;}
  const a=await user('discovery_a'),b=await user('discovery_b',false,false,'creator'),c=await user('discovery_c',false,false,'creator'),p=await user('discovery_p',false,true,'creator'),teen=await user('discovery_teen',true,false,'creator');

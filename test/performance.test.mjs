@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { createApp } from '../src/server.mjs';
 import { acceptsGzip } from '../src/static-assets.mjs';
-import { socketPath, localFetch as fetch } from './transport.mjs';
+import { listenLocal, localFetch as fetch } from './transport.mjs';
 import { rows } from '../src/core.mjs';
 test('gzip negotiation respects explicit refusal and wildcard',()=>{
  assert.equal(acceptsGzip('br, gzip;q=0.5'),true);
@@ -17,7 +17,7 @@ test('gzip negotiation respects explicit refusal and wildcard',()=>{
 test('public assets compress and revalidate without caching private responses',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'vyra-perf-'));let app;
  try{
-  app=await createApp({dir,worker:false}); await new Promise(r=>app.server.listen(socketPath,r));
+  app=await createApp({dir,worker:false}); await listenLocal(app.server);
   const get=(path,headers={},method='GET')=>fetch('http://localhost'+path,{headers,method});
   const source=await readFile(new URL('../public/ui/supabase.js',import.meta.url));
   const plain=await get('/ui/supabase.js'); assert.equal(plain.status,200); assert.deepEqual(Buffer.from(await plain.arrayBuffer()),source);

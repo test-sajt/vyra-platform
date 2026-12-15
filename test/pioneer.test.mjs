@@ -2,13 +2,13 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createApp} from '../src/server.mjs';
 import {one,uuid} from '../src/core.mjs';
-import {socketPath,localFetch as fetch} from './transport.mjs';
+import {listenLocal,localFetch as fetch} from './transport.mjs';
 import {landingPage} from '../public/ui/landing.js';
 
 test('Founding 1000: owner launch, verified order, privacy, deletion, and cap',async t=>{
  const app=await createApp({dir:'memory://',worker:false});
  t.after(()=>app.close());
- await new Promise(r=>app.server.listen(socketPath,r));
+ await listenLocal(app.server);
  async function api(action,b,cookie='',status=200){
   const r=await fetch('http://localhost/api/'+action,{method:b===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Cookie:cookie},body:b===undefined?undefined:JSON.stringify(b)});
   const data=await r.json();assert.equal(r.status,status,action+': '+JSON.stringify(data));return {data,cookie:r.headers.get('set-cookie')?.split(';')[0]};

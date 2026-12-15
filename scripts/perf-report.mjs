@@ -1,11 +1,11 @@
 import {readFile,readdir} from 'node:fs/promises';
 import {gzipSync,brotliCompressSync} from 'node:zlib';
 import {createApp} from '../src/server.mjs';
-import {socketPath,localFetch} from '../test/transport.mjs';
+import {listenLocal,localFetch} from '../test/transport.mjs';
 export async function report(){
  const app=await createApp({dir:'memory://',worker:false});
  try{
-  await new Promise(r=>app.server.listen(socketPath,r));
+  await listenLocal(app.server);
   const get=p=>localFetch('http://localhost'+p);
   const html=await (await get('/')).text(),boot=new Set(),files=[];
   async function visit(url){

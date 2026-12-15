@@ -1,7 +1,7 @@
 const root = document.documentElement;
 const compact = matchMedia('(max-width:760px), (pointer:coarse) and (max-height:600px)');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const immersive = 'dialog[open] :is(#storyStage,.story-viewer,[data-call]), .story-viewer:not([hidden])';
+const immersive = 'dialog[open] :is(#storyStage,.story-viewer,[data-call],#instantViewer,#instantCompose), .story-viewer:not([hidden])';
 let state, layer, sheet, scope, observer, battery, layout, frame, sampled, slow, nativeReel;
 
 function samplePerformance() {

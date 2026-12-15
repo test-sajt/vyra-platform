@@ -5,7 +5,7 @@ import { createApp } from '../src/server.mjs';
 import { one, uuid } from '../src/core.mjs';
 import { createMediaStorage, copyLegacy, releaseLegacy, cleanupObjects, usage, saveMedia, readMedia } from '../src/storage.mjs';
 import { allowedMedia } from '../src/media.mjs';
-import { socketPath, localFetch } from './transport.mjs';
+import { listenLocal, localFetch } from './transport.mjs';
 const buf=await readFile(new URL('../public/brand/icon-192.png',import.meta.url));
 const env={MEDIA_STORAGE_MODE:'supabase',SUPABASE_URL:'https://storage.example.test',SUPABASE_SERVICE_ROLE_KEY:'fake-server-key',MEDIA_STORAGE_BUCKET:'vyra-private-media',MEDIA_STORAGE_LIMIT_BYTES:String(buf.length*3)};
 function mock(){
@@ -58,7 +58,7 @@ test('concurrent media writes cannot exceed local logical payload cap',async t=>
 });
 test('external storage HTTP reads enforce private visibility and preserve range requests',async t=>{
     const m=mock(), app=await createApp({dir:'memory://',worker:false,storageEnv:env,storageFetch:m.request}); t.after(()=>app.close());
-    await new Promise(r=>app.server.listen(socketPath,r));
+    await listenLocal(app.server);
     const base='http://localhost';
     async function api(path,body,cookie='',status=200){const r=await localFetch(base+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});const d=await r.json();assert.equal(r.status,status,path+' '+JSON.stringify(d));return {d,cookie:r.headers.get('set-cookie')?.split(';')[0]};}
     async function user(name){const email=name+'@example.test',password='test-passphrase-secure';await api('signup',{email,password,username:name,age:'18+'});const row=await one(app.db,'SELECT html FROM delivery WHERE recipient=$1',[email]);await api('confirm',{token:row.html.match(/#confirm=([^\"]+)/)[1]});return api('signin',{email,password});}

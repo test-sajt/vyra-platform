@@ -1,3 +1,4 @@
+import {sendInstant, openInstant, sweepInstants, instantMaxBytes} from './instant.mjs';
 import {publicSeason, seasonState} from './season.mjs';
 import {registrationAllowed} from './release.mjs';
 import {safety} from './safety.mjs';
@@ -154,6 +155,17 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
         catch(e) { console.error('Web Push worker:',e.code||e.name); }
         finally { pushBusy = false; }
     };
+    let sweeping=false;
+    const sweep=async()=>{
+        if (sweeping) return;
+        sweeping=true;
+        try { await sweepInstants(db,storage); }
+        catch(e) { console.warn('Temporary photo maintenance:',e.code||e.name); }
+        finally { sweeping=false; }
+    };
+    const photoInterval=worker ? setInterval(sweep,30000) : null;
+    photoInterval?.unref();
+    if(worker) void sweep();
     const interval = worker ? setInterval(async () => {
         if (mailBusy) return;
         mailBusy = true;
@@ -165,7 +177,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
     interval?.unref(); pushInterval?.unref();
     const startedAt=Date.now();
     let requests=0, errors=0;
-    const runtime=()=>({version:'4.0.0-rc.1',uptime_seconds:Math.floor((Date.now()-startedAt)/1000),requests,errors,rss_bytes:process.memoryUsage().rss,heap_used_bytes:process.memoryUsage().heapUsed,calls_environment_enabled:callsEnabled(),worker_enabled:worker});
+    const runtime=()=>({version:'4.1.0-rc.1',uptime_seconds:Math.floor((Date.now()-startedAt)/1000),requests,errors,rss_bytes:process.memoryUsage().rss,heap_used_bytes:process.memoryUsage().heapUsed,calls_environment_enabled:callsEnabled(),worker_enabled:worker});
     const server = http.createServer(async (req, res) => {
         requests++;
         try {
@@ -288,6 +300,15 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                     await rate(db, ctx.me.id + action, 5, 60);
                 else if (['publish', 'message', 'comment', 'upload', 'report', 'openRoom', 'messageSearch'].includes(action))
                     await rate(db, ctx.me.id + action, 60, 10);
+                if (action === 'sendInstant') {
+                    await requireFeature(db,'messages');
+                    await requireFeature(db,'uploads');
+                    await rate(db,ctx.me.id+'message',60,10);
+                    await rate(db,ctx.me.id+'upload',60,10);
+                    await storage.assertUploadsAvailable(db);
+                    const query=new URL(req.url,'http://local').searchParams;
+                    return json(res,await sendInstant(db,storage,req,ctx.me.id,query,type,await bytes(req,instantMaxBytes)));
+                }
                 if (action === 'variant') {
                     await requireFeature(db,'uploads');
                     await storage.assertUploadsAvailable(db);
@@ -333,6 +354,14 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
                 }
                 if (!b || Array.isArray(b) || typeof b !== 'object')
                     fail(400, 'Expected an object.');
+                if (action === 'openInstant') {
+                    await rate(db,ctx.me.id+'openInstant',180,10);
+                    const view=await openInstant(db,storage,req,ctx.me.id,b);
+                    res.writeHead(200,{'Content-Type':view.mime,'Content-Length':view.photo.length,
+                        'Cache-Control':'private, no-store','Vary':'Cookie','Cross-Origin-Resource-Policy':'same-origin',
+                        'X-Vyra-Remaining':String(view.remaining),'X-Vyra-Duration':String(view.duration)});
+                    return res.end(view.photo);
+                }
                 if (action === 'staff/mediaStorage') {
                     if(ctx.me.role !== 'owner') fail(403,'Owner access required.');
                     requireStaffAssurance(ctx);
@@ -421,7 +450,7 @@ export async function createApp({ dir = process.env.DATA_DIR || './data', worker
         }
     });
     return { server, db, close: async () => {
-            clearInterval(interval); clearInterval(pushInterval); clearInterval(budgetInterval);
+            clearInterval(photoInterval); clearInterval(interval); clearInterval(pushInterval); clearInterval(budgetInterval);
             for (const set of streams.values())
                 for (const s of set)
                     s.end();

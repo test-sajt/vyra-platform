@@ -1,4 +1,4 @@
-import { socketPath, localFetch as fetch } from './transport.mjs';
+import { listenLocal, localFetch as fetch } from './transport.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdtemp } from 'node:fs/promises';
@@ -24,7 +24,7 @@ test('VYRA multi-account HTTP and database acceptance', async (t) => {
     };
     const analyticsFetch=async()=>Response.json({data:{viewer:{accounts:[{callsTurnUsageAdaptiveGroups:[]}]}}});
     let app = await createApp({ dir, worker: false, turnFetch, analyticsFetch });
-    await new Promise(r => app.server.listen(socketPath, r));
+    await listenLocal(app.server);
     let base = 'http://localhost';
     t.after(() => app.close());
     const api = async (act, b, cookie = '', status = 200) => {
@@ -344,7 +344,7 @@ test('VYRA multi-account HTTP and database acceptance', async (t) => {
     await t.test('database survives server restart', async () => {
         await app.close();
         app = await createApp({ dir, worker: false });
-        await new Promise(r => app.server.listen(socketPath, r));
+        await listenLocal(app.server);
         base = 'http://localhost';
         assert.equal((await api('staff/dashboard', {}, owner.cookie)).data.applications[0].status, 'Interview');
     });

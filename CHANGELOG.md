@@ -1,3 +1,10 @@
+## 4.1.0-rc.1 · 2026-12-15
+
+- Added limited-view direct photos with server-side view accounting, encrypted storage, expiry and background cleanup.
+- Exposed first-day photo streaks, daily status, best score, inbox filtering and next milestones.
+- Batched inbox queries, improved pending requests and composer state, and removed unused root copies.
+- Added migration 022 and tests for concurrent access, restart, quotas and UI states.
+
 ## 2026-12-10 — Home discovery & adaptive post media
 - Public non-personalized cold-start Home feed, preserving explicit opt-out and visibility.
 - Clean adaptive post images without blurred side duplicates; original proportions retained.

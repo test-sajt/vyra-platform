@@ -1,9 +1,9 @@
 import readline from 'node:readline';
 import { createApp } from '../src/server.mjs';
-import { socketPath, localFetch } from './transport.mjs';
+import { listenLocal, localFetch } from './transport.mjs';
 import { one } from '../src/core.mjs';
 const app = await createApp({ dir: 'memory://', worker: false });
-await new Promise(r => app.server.listen(socketPath, r));
+await listenLocal(app.server);
 const rl = readline.createInterface({ input: process.stdin });
 for await (const line of rl) {
     const b = JSON.parse(line);

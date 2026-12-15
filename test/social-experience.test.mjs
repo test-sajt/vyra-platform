@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import {createApp} from '../src/server.mjs';
 import {uuid,digest,one} from '../src/core.mjs';
 import {cookieName} from '../src/auth.mjs';
-import {socketPath,localFetch} from './transport.mjs';
+import {listenLocal,localFetch} from './transport.mjs';
 test('Social experience: conversation history, search, read receipts, group boundaries and comment ownership',async t=>{
  const app=await createApp({dir:'memory://',worker:false});
  t.after(()=>app.close());
- await new Promise(r=>app.server.listen(socketPath,r));
+ await listenLocal(app.server);
  async function user(name,teen=false){const id=uuid(),token=uuid();await app.db.query('INSERT INTO profiles(id,username,name,teen,private,settings) VALUES($1,$2,$2,$3,$3,$4)',[id,name,teen,{messages:teen?'followers':'anyone'}]);await app.db.query("INSERT INTO sessions(digest,uid,expires) VALUES($1,$2,now()+interval '1 day')",[digest(token),id]);return {id,cookie:cookieName+'='+token};}
  async function api(action,b,u,status=200){const r=await localFetch('http://localhost/api/'+action,{method:'POST',headers:{'Content-Type':'application/json',Cookie:u?.cookie||''},body:JSON.stringify(b)});const x=await r.json();assert.equal(r.status,status,action+' '+JSON.stringify(x));return x;}
  const a=await user('social_a'), b=await user('social_b'), c=await user('social_c'), teen=await user('social_teen',true);

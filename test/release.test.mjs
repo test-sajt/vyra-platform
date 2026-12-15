@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {registrationAllowed,callsAllowed,releaseConfiguration} from '../src/release.mjs';
 import {createApp} from '../src/server.mjs';
-import {socketPath,localFetch} from './transport.mjs';
+import {listenLocal,localFetch} from './transport.mjs';
 import {auth} from '../src/auth.mjs';
 test('release defaults: production signup and calls require explicit opt-in',()=>{
  const prod={NODE_ENV:'production'};
@@ -19,7 +19,7 @@ test('preflight validates configuration without exposing secret values',()=>{
  assert.equal(result.errors.length,2);assert.ok(result.warnings.some(s=>s.includes('billed')));assert.doesNotMatch(JSON.stringify(result),/secret-test/);
 });
 test('release health response exposes no configuration and signup gate blocks writes',async t=>{
- const app=await createApp({dir:'memory://',worker:false});t.after(()=>app.close());await new Promise(r=>app.server.listen(socketPath,r));
+ const app=await createApp({dir:'memory://',worker:false});t.after(()=>app.close());await listenLocal(app.server);
  const response=await localFetch('http://localhost/api/health');assert.equal(response.status,200);assert.deepEqual(await response.json(),{ok:true});assert.equal(response.headers.get('cache-control'),'no-store');
  const previous=process.env.NODE_ENV, signup=process.env.VYRA_PUBLIC_SIGNUP;
  try { process.env.NODE_ENV='production';delete process.env.VYRA_PUBLIC_SIGNUP;

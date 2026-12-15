@@ -2,9 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createApp} from '../src/server.mjs';
 import {uuid,hash,digest,one} from '../src/core.mjs';
-import {socketPath,localFetch} from './transport.mjs';
+import {listenLocal,localFetch} from './transport.mjs';
 test('Suspension appeals: proof of identity, restricted capability, scope, expiry and review',async t=>{
- const app=await createApp({dir:'memory://',worker:false});t.after(()=>app.close());await new Promise(r=>app.server.listen(socketPath,r));
+ const app=await createApp({dir:'memory://',worker:false});t.after(()=>app.close());await listenLocal(app.server);
  const pass='synthetic-test-password';const user=uuid(),other=uuid(),owner=uuid();const ownerToken=uuid();
  for(const [id,name] of [[user,'appeal_user'],[other,'appeal_other'],[owner,'appeal_owner']])await app.db.query('INSERT INTO profiles(id,username,name,teen) VALUES($1,$2,$2,false)',[id,name]);
  await app.db.query('INSERT INTO credentials VALUES($1,$2,$3,true)',[user,'appeal@example.test',await hash(pass)]);
@@ -27,7 +27,7 @@ test('Suspension appeals: proof of identity, restricted capability, scope, expir
  const last=(await login()).data.appealToken;await api('staff/suspend',{target:user,state:false},200,ownerCookie);await api('suspensionAppealHistory',{token:last},401);assert.ok((await login()).data.me);
 });
 
-test('Upgrade a synthetic pre-rebuild database from migration 009 to 021 without data loss',async()=>{
+test('Upgrade a synthetic pre-rebuild database from migration 009 to 022 without data loss',async()=>{
  const {PGlite}=await import('@electric-sql/pglite');const {mkdtemp,readFile,readdir,rm}=await import('node:fs/promises');const {join}=await import('node:path');const {tmpdir}=await import('node:os');const {database}=await import('../src/core.mjs');
  const dir=await mkdtemp(join(tmpdir(),'vyra-upgrade-'));let db;
  try{
@@ -42,11 +42,11 @@ test('Upgrade a synthetic pre-rebuild database from migration 009 to 021 without
   await db.query('INSERT INTO rooms(id,creator) VALUES($1,$2)',[room,owner]);await db.query('INSERT INTO members(room,uid) VALUES($1,$2),($1,$3)',[room,owner,member]);await db.query("INSERT INTO messages(room,sender,body) VALUES($1,$2,'old message')",[room,member]);
   await db.query("INSERT INTO reports(actor,target,reason) VALUES($1,$2,'old report')",[owner,'profile:'+member]);
   await db.close();db=undefined;db=await database(dir);
-  assert.equal((await one(db,'SELECT count(*)::int n FROM vyra_migrations')).n,21);assert.equal((await one(db,'SELECT private FROM profiles WHERE id=$1',[member])).private,true);
+  assert.equal((await one(db,'SELECT count(*)::int n FROM vyra_migrations')).n,22);assert.equal((await one(db,'SELECT private FROM profiles WHERE id=$1',[member])).private,true);
   assert.equal((await one(db,'SELECT role FROM user_roles WHERE uid=$1',[owner])).role,'owner');assert.equal((await one(db,'SELECT verified FROM account_verifications WHERE uid=$1',[member])).verified,true);
   assert.equal((await one(db,'SELECT caption FROM posts WHERE id=$1',[post.id])).caption,'old post');assert.deepEqual(Buffer.from((await one(db,'SELECT payload FROM media WHERE id=$1',[media])).payload),payload);
   assert.equal((await one(db,'SELECT body FROM messages WHERE room=$1',[room])).body,'old message');assert.equal((await one(db,"SELECT category FROM reports WHERE reason='old report'")).category,'other');
   assert.equal((await one(db,'SELECT count(*)::int n FROM pioneer_members')).n,0);assert.equal((await one(db,'SELECT started_at FROM pioneer_program')).started_at,null);
-  await db.close();db=undefined;db=await database(dir);assert.equal((await one(db,'SELECT count(*)::int n FROM vyra_migrations')).n,21);
+  await db.close();db=undefined;db=await database(dir);assert.equal((await one(db,'SELECT count(*)::int n FROM vyra_migrations')).n,22);
  }finally{if(db)await db.close();await rm(dir,{recursive:true,force:true});}
 });

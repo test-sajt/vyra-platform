@@ -4,7 +4,7 @@ import {resolveSeason} from '../src/season.mjs';
 import {createApp} from '../src/server.mjs';
 import {uuid, digest, one} from '../src/core.mjs';
 import {cookieName} from '../src/auth.mjs';
-import {socketPath, localFetch} from './transport.mjs';
+import {listenLocal, localFetch} from './transport.mjs';
 
 test('Belgrade calendar boundaries, leap year, DST and overrides', () => {
     for (const [instant, expected] of [
@@ -26,7 +26,7 @@ test('Belgrade calendar boundaries, leap year, DST and overrides', () => {
 test('HTTP permissions, atomic audit, public cache, legacy alias and Control Center HTML', async t => {
     const app = await createApp({dir:'memory://',worker:false});
     t.after(() => app.close());
-    await new Promise(resolve => app.server.listen(socketPath, resolve));
+    await listenLocal(app.server);
     const get = (path, headers = {}) => localFetch('http://localhost/api/' + path, {headers});
     const post = (path, cookie, body) => localFetch('http://localhost/api/' + path, {
         method:'POST', headers:{Cookie:cookie, 'Content-Type':'application/json'},
