@@ -1,6 +1,6 @@
 {
   "name": "vyra-platform",
-  "version": "4.1.0-rc.1",
+  "version": "4.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,11 +12,14 @@
     "test": "node scripts/test-isolated.mjs",
     "test:browser": "node scripts/test-isolated.mjs browser",
     "owner": "node --env-file-if-exists=.env scripts/owner.mjs",
+    "build": "node scripts/check.mjs",
     "check": "node scripts/check.mjs",
     "media:maintenance": "node --env-file-if-exists=.env scripts/media-maintenance.mjs",
     "release:check": "node --env-file-if-exists=.env scripts/release-check.mjs"
   },
   "dependencies": {
-    "@electric-sql/pglite": "file:vendor/electric-sql-pglite-0.4.3.tgz"
-  }
+    "@electric-sql/pglite": "file:vendor/electric-sql-pglite-0.4.3.tgz",
+    "pg": "8.23.1"
+  },
+  "author": "Srecko Prodanovic"
 }

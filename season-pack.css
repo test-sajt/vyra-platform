@@ -1,0 +1,85 @@
+@layer season {
+    [data-season=winter] { --season-accent:var(--ice); }
+    [data-season=spring] { --season-accent:#cf709a; }
+    [data-season=summer] { --season-accent:#e5af55; }
+    [data-season=autumn] { --season-accent:#ce8658; }
+    .season-particles {
+        position:fixed; inset:0; height:100vh; height:100dvh; overflow:hidden;
+        contain:strict; will-change:transform; pointer-events:none; user-select:none;
+        z-index:var(--z-weather); color:var(--season-accent);
+    }
+    .season-particles[hidden] { display:none; }
+    .season-particles i {
+        position:absolute; top:-16px; width:var(--size); height:var(--size);
+        border-radius:50%; background:currentColor; opacity:.43;
+        box-shadow:0 0 3px currentColor;
+        animation:season-fall var(--fall) linear var(--phase) infinite,
+                  season-sway var(--sway) ease-in-out var(--phase) infinite alternate;
+    }
+    .season-particles i:nth-child(3n + 1) { opacity:.34; filter:blur(.6px); }
+    .season-particles i:nth-child(3n) { opacity:.64; }
+    .season-particles i.crystal {
+        width:auto; height:auto; font:12px/1 system-ui; background:none;
+        box-shadow:none; text-shadow:0 0 3px currentColor;
+    }
+    @keyframes season-fall {
+        from { transform:translate3d(0,0,0); }
+        to { transform:translate3d(0,calc(100dvh + 32px),0); }
+    }
+    @keyframes season-sway {
+        from { translate:calc(-1 * var(--drift)) 0; }
+        to { translate:var(--drift) 0; }
+    }
+    [data-season=spring] .season-particles i,
+    [data-season=autumn] .season-particles i { border-radius:90% 10%; }
+    [data-season=summer] .season-particles i { animation-direction:reverse,alternate; }
+    @media (prefers-reduced-motion:reduce) {
+        .season-particles i { top:var(--rest); animation:none; opacity:.35; }
+    }
+    [data-motion=reduce] .season-particles i { top:var(--rest); animation:none; opacity:.35; }
+
+    [data-season=winter] .season-particles {
+        z-index:0; height:100vh; height:100dvh;
+        will-change:auto;
+    }
+    [data-season=winter] #root { position:relative; z-index:1; }
+    [data-season=winter] .shell .post { background:var(--card); }
+    [data-season=winter] .season-particles i {
+        animation: winter-fall var(--fall) linear var(--phase) infinite;
+        box-shadow:none; filter:none; text-shadow:none;
+    }
+    @keyframes winter-fall {
+        0% { transform:translate3d(0,-12px,0); }
+        50% { transform:translate3d(var(--drift),52vh,0); }
+        100% { transform:translate3d(0,calc(100vh + 40px),0); }
+    }
+    [data-season=winter][data-snow=off] .season-particles,
+    [data-season=winter][data-motion=reduce] .season-particles { display:none; }
+    @media(prefers-reduced-motion:reduce) { [data-season=winter] .season-particles { display:none; } }
+    [data-season=winter] .season-cover {
+        background:#16243b url('/ui/winter-sky.svg') 50% 55% / cover no-repeat;
+        color:#fff;
+    }
+    [data-season=winter] .season-cover {
+        box-shadow:inset 0 0 0 1px #cceaff36,var(--shadow-1);
+        background-position:center 62%;
+    }
+    [data-season=winter] .season-cover::after {
+        content:''; position:absolute; inset:0;
+        background:linear-gradient(0deg,#0c1834e6,transparent 74%);
+    }
+    [data-season=winter] .page-home .empty {
+        position:relative; overflow:hidden; color:var(--ink); padding:32px 20px;
+        background:radial-gradient(ellipse at 45% 0%,color-mix(in srgb,var(--frost) 14%,transparent),transparent 68%),var(--card);
+    }
+    [data-season=winter] .page-home .empty p { color:var(--muted); }
+    [data-season=winter] .storybtn .ring:not(.seen):not(.close-friends) {
+        background:linear-gradient(135deg,#8ef8ff,#9684ff 54%,#ff86d4);
+    }
+    [data-season=winter] .bottom::after {
+        content:''; position:absolute; bottom:0; left:0; right:0; height:5px;
+        pointer-events:none; opacity:.7;
+        background:radial-gradient(ellipse at 12% 130%,var(--ice) 0 21%,transparent 24%),
+                   radial-gradient(ellipse at 83% 147%,var(--ice) 0 27%,transparent 30%);
+    }
+}

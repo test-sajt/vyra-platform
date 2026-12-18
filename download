@@ -1,0 +1,17 @@
+node_modules/
+data/
+.env
+.env.local
+*.log
+test-results/
+
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.dump
+*.sqlite*
+.DS_Store
+Thumbs.db
+__pycache__/

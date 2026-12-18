@@ -13,10 +13,12 @@ if errorlevel 1 (
  pause
  exit /b 1
 )
-if not exist node_modules\@electric-sql\pglite\package.json (
- call npm.cmd ci --offline --no-audit --no-fund --ignore-scripts
- if errorlevel 1 exit /b 1
-)
-if not exist .env copy /y .env.example .env >nul
+if not exist node_modules\pg\package.json goto install
+if exist node_modules\@electric-sql\pglite\package.json goto ready
+:install
+call npm.cmd ci --offline --no-audit --no-fund --ignore-scripts
+if errorlevel 1 exit /b 1
+:ready
+if not exist .env copy /y env.example .env >nul
 echo Open the local address printed below in your browser.
 call npm.cmd run dev

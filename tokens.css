@@ -1,0 +1,37 @@
+@layer reset,tokens,base,components,screens,season,utilities;
+@layer tokens {
+@font-face{font-family:Jakarta;font-weight:200 800;font-display:swap;src:url('/ui/jakarta-latin-ext.woff2') format('woff2');unicode-range:U+0100-024F,U+1E00-1EFF}
+@font-face{font-family:Jakarta;font-weight:200 800;font-display:swap;src:url('/ui/jakarta-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+2000-206F,U+20AC,U+2122}
+:root{
+ --cyan:#19e6ff;--blue:#2d5bff;--indigo:#5b2bff;--violet:#9a2bff;--magenta:#d81fd6;--pink:#ff2bb0;
+ --grad-brand:linear-gradient(110deg,var(--blue),var(--violet) 45%,var(--magenta) 75%,var(--pink));
+ --grad-rim:linear-gradient(135deg,var(--cyan),var(--violet) 55%,var(--pink));
+ --glow-sm:0 0 12px #9a2bff38,0 0 3px #19e6ff33;
+ --glow-md:0 4px 24px #9a2bff49,0 0 12px #ff2bb025;
+ --glow-lg:0 10px 56px #9a2bff55,0 0 26px #ff2bb033;
+ --r-sm:10px;--r-md:18px;--r-lg:20px;--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-6:24px;--space-8:32px;
+ --text-sm:.82rem;--text-body:1rem;--text-title:clamp(1.6rem,4vw,2.8rem);--ease:cubic-bezier(.2,.78,.2,1);--quick:160ms;
+ --z-nav:12;--z-sheet:40;font-family:Inter,"Segoe UI",system-ui,sans-serif;
+}
+
+:root {
+ --canvas:#0a0a10; --card:#14141f; --lift:#212130; --edge:#303040;
+ --text:#f4f6ff; --secondary:#a9a9c0; --link:#baa6ff; --ice:#d1f1ff;
+ --frost:#a9def7; --accent-fill:linear-gradient(108deg,#6540e4,#9435cf 70%,#b029a6);
+ --glass:color-mix(in srgb,var(--card) 88%,transparent);
+ --shadow-1:inset 0 1px 0 #ffffff0b,0 4px 16px #05091a14;
+ --shadow-2:inset 0 1px 0 #ffffff16,0 18px 50px #05091a28;
+ --space-5:20px; --space-10:40px; --text-caption:.8rem; --text-heading:1.4rem;
+ --z-weather:16; --settle:200ms; --font-ui:Jakarta,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+:root[data-theme=light] {
+ --canvas:#f3f5fc; --card:#fff; --lift:#e9edf8; --edge:#ccd3e4;
+ --text:#1b2136; --secondary:#525e76; --link:#64369b; --ice:#376e9c; --frost:#386880;
+}
+@media(prefers-color-scheme:light) {
+ :root[data-theme=system] {
+  --canvas:#f3f5fc; --card:#fff; --lift:#e9edf8; --edge:#ccd3e4;
+  --text:#1b2136; --secondary:#525e76; --link:#64369b; --ice:#376e9c; --frost:#386880;
+ }
+}
+}

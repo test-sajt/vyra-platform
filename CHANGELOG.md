@@ -1,3 +1,11 @@
+## 4.2.0 · 2026-12-18
+
+- Reworked the public landing page, sign-in, owner credits, layout, navigation, stories and desktop shortcuts. Added local Plus Jakarta Sans fonts and a compressed original AI-generated photograph.
+- Added a private saved and liked library, collection moves, library search, linked handles, full hashtag matching, result pagination, recent-term removal and weekly tags.
+- Added carousel controls, session resumption for supported internal links, confirmation resend, multi-tab logout and short-lived private read caching in worker memory.
+- Bundled the PostgreSQL driver for clean installs. Added listener reconnection and hosted default interface selection. Repaired local configuration discovery, added integrity checks and expanded tests.
+- Preserved migrations 001 through 022, media storage settings, role checks and the existing production launch command.
+
 ## 4.1.0-rc.1 · 2026-12-15
 
 - Added limited-view direct photos with server-side view accounting, encrypted storage, expiry and background cleanup.

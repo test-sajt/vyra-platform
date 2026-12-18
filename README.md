@@ -1,5 +1,13 @@
 # VYRA
 
+**4.2.0** · Vlasnik i direktor — **Srecko Prodanovic**
+
+[Pregled izmena, provera i uputstvo za GitHub i Render](docs/VYRA-4.2-Izmene.md)
+
+Ako već koristiš VYRA 4.1 sa Renderom, zadrži postojeću bazu, privatna podešavanja i povezanu granu. Postavi raspakovane fajlove u koren repozitorijuma. Tu se nalazi i `package.json`. Ova verzija koristi istih 22 migracije. Za standardnu instalaciju dovoljni su `npm ci` i `npm start`. Za rad u produkciji potrebna je postojeća konfiguracija servera opisana ispod.
+
+## Previous releases
+
 **4.1.0-rc.1** · Vatrice i trenutne fotografije
 
 In an accepted direct chat, choose **Instant** to send a one-view photo, a photo with two replays, or a normal photo. Temporary photos allow up to 10 seconds per view and expire 24 hours after sending. A view is consumed on server delivery. Screenshots remain possible. Chat streaks count the first day both people send an eligible photo or video, using the Europe/Belgrade calendar.
@@ -18,7 +26,7 @@ A mobile-first social platform with a persistent PostgreSQL backend, four offici
 
 ## Start on Windows
 
-1. Extract the entire ZIP. Open the **VYRA** folder.
+1. Extract the entire ZIP. Open the folder containing **package.json**.
 2. Install Node.js 24 LTS if needed. Double-click **START-VYRA.cmd**.
 3. Open **http://127.0.0.1:4174** in your browser. Keep the terminal open. The launcher copies the example configuration on first use and installs the bundled database runtime offline.
 
@@ -26,7 +34,7 @@ On macOS or Linux, use Node.js 24 and run the following in the project directory
 
 ```sh
 npm ci --offline --ignore-scripts --no-audit --no-fund
-cp .env.example .env
+cp env.example .env
 npm run dev
 ```
 
@@ -57,14 +65,14 @@ Public live streaming is excluded. V1.6 replaces the guest artwork with a biling
 
 ## Configure external services
 
-Copy `.env.example` to `.env`. Restart the server after changing configuration. Keep this file and the database directory outside the public web root.
+Copy `env.example` to `.env`. Restart the server after changing configuration. Keep this file and the database directory outside the public web root.
 
 | Integration | Configuration and activation |
 | --- | --- |
 | Supabase Auth | Create an Auth project. Put its project URL in `SUPABASE_URL` and its publishable key in `SUPABASE_PUBLISHABLE_KEY`. Enable password sign-in and email confirmation. Configure the production site URL and allow the exact redirect URLs `https://YOUR_DOMAIN/?auth=return` and `https://YOUR_DOMAIN/?auth=recovery`. Configure Auth SMTP. Set the server-only `SUPABASE_SERVICE_ROLE_KEY` for hosted account deletion. Create a fresh data directory when switching a local test instance to hosted identities. |
 | Google | Create a Google OAuth web client, register the Supabase project callback `https://PROJECT_REF.supabase.co/auth/v1/callback`, and enter its client ID and secret in Supabase Auth's Google provider settings. The app checks the provider-issued identity server-side. |
 | Authenticator apps | Enable TOTP in Supabase Auth. Open VYRA Settings → Security and sessions → Authenticator setup. Confirm the generated key in an authenticator. Accounts with a verified factor must complete an AAL2 challenge before VYRA issues a new session. |
-| Managed PostgreSQL | For this release, the existing hosted build command remains `npm ci && npm install --no-save pg@8`; the pg lockfile migration is pending an online dependency verification. Set `DATABASE_URL` to a dedicated PostgreSQL 17 database connection string. Use a TLS-verified direct or session-mode connection with permission to create the private `vyra` schema. Keep this schema out of public API exposure and restrict DB credentials to the server. Migrations run automatically. Existing PGlite data requires a deliberate export/import when switching backends. |
+| Managed PostgreSQL | Use `npm ci` as the build command. The pg driver and its dependencies ship as integrity-checked files under `vendor/pg`. Set `DATABASE_URL` to a dedicated PostgreSQL 17 database connection string. Use a TLS-verified direct or session-mode connection with permission to create the private `vyra` schema. Keep this schema out of public API exposure and restrict DB credentials to the server. Migrations run automatically. Existing PGlite data requires a deliberate export/import when switching backends. |
 | Recruitment email | Verify a sending domain in Resend. Set `RESEND_API_KEY`, `EMAIL_FROM` to an address on that domain, and `RECRUITMENT_EMAIL` to the configured recruitment inbox. Set the recruitment inbox in your private server environment. Applications are stored before email is attempted. The worker retries transient failures. Provider acceptance and final delivery have separate statuses. |
 | Delivery receipts | In Resend, configure a webhook at `https://YOUR_DOMAIN/api/delivery-webhook` for email.delivered, email.bounced, email.failed and email.complained. Put its signing secret in `RESEND_WEBHOOK_SECRET`. The server verifies the signature and timestamp and deduplicates webhook events. |
 | Private media storage | Opt-in only after staging verification. See [Storage 1.3](docs/STORAGE-1.3.md). |
@@ -77,7 +85,7 @@ Provider references: [Supabase Auth](https://supabase.com/docs/guides/auth), [Re
 
 ## Deploy and operate
 
-Use a Node-capable host with an HTTPS reverse proxy. Set `NODE_ENV=production`, `APP_ORIGIN=https://YOUR_DOMAIN`, `HOST=0.0.0.0`, `PORT` and the hosted authentication variables. Then run `npm start`. The primary runtime refuses production mode without Supabase Auth and an HTTPS origin. Use a private deployment until the release checks below are complete.
+Use a Node-capable host with an HTTPS reverse proxy. Set `NODE_ENV=production`, `APP_ORIGIN=https://YOUR_DOMAIN`, `HOST=0.0.0.0`, `PORT` and the hosted authentication variables. Then run `npm start`. The primary runtime requires Supabase Auth, a PostgreSQL URL and an HTTPS origin in production. Use a private deployment until the release checks below are complete.
 
 Use one application process for this release. The process handles private message and call events and runs the delivery worker. The proxy must preserve cookies, request origins, byte-range requests and long-lived `/api/events` connections with buffering disabled. Serve only the application through the gateway. Never serve the project directory as a static site. Put request size, abuse and concurrency limits at the reverse proxy. The gateway uses the immediate socket address for rate limiting, so ingress deployment should add per-client limits.
 
